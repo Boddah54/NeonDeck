@@ -1,0 +1,37 @@
+{
+  "name": "neondeck",
+  "version": "1.0.0",
+  "description": "NEONDECK — Reprodutor de áudio desktop Synthwave com Equalizador Híbrido, DSP completo e Visualizador Reativo",
+  "main": "dist-electron/main.cjs",
+  "private": true,
+  "scripts": {
+    "build:electron": "node scripts/build-electron.mjs",
+    "dev:vite": "vite --port 5173 --strictPort",
+    "dev": "node scripts/build-electron.mjs && concurrently -k -n VITE,ELECTRON \"npm run dev:vite\" \"wait-on http://localhost:5173 && cross-env VITE_DEV_SERVER_URL=http://localhost:5173 electron .\"",
+    "typecheck": "tsc --noEmit",
+    "build": "tsc --noEmit && vite build && node scripts/build-electron.mjs",
+    "start": "electron .",
+    "package": "npm run build && node scripts/generate-icon.mjs && electron-builder --win --config electron-builder.json"
+  },
+  "dependencies": {
+    "lucide-react": "^0.468.0",
+    "music-metadata": "^10.6.0",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.2",
+    "@types/react": "^18.3.18",
+    "@types/react-dom": "^18.3.5",
+    "@vitejs/plugin-react": "^4.3.4",
+    "concurrently": "^9.1.0",
+    "cross-env": "^7.0.3",
+    "electron": "^33.2.1",
+    "electron-builder": "^26.18.0",
+    "esbuild": "^0.24.2",
+    "rcedit": "^5.0.2",
+    "typescript": "^5.7.2",
+    "vite": "^6.0.3",
+    "wait-on": "^8.0.1"
+  }
+}

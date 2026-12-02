@@ -1,0 +1,136 @@
+import { app, protocol } from 'electron';
+import fs from 'node:fs';
+import fsp from 'node:fs/promises';
+import path from 'node:path';
+import { Readable } from 'node:stream';
+
+export const MEDIA_SCHEME = 'neondeck-media';
+
+const MIME_MAP: Record<string, string> = {
+  '.mp3': 'audio/mpeg',
+  '.flac': 'audio/flac',
+  '.wav': 'audio/wav',
+};
+
+export function registerMediaSchemePrivileges(): void {
+  protocol.registerSchemesAsPrivileged([
+    {
+      scheme: MEDIA_SCHEME,
+      privileges: {
+        standard: true,
+        secure: true,
+        supportFetchAPI: true,
+        stream: true,
+        corsEnabled: true,
+        bypassCSP: true,
+      },
+    },
+  ]);
+}
+
+function createSafeWebStream(
+  filePath: string,
+  options?: { start?: number; end?: number }
+): ReadableStream<Uint8Array> {
+  const nodeStream = fs.createReadStream(filePath, options);
+  nodeStream.on('error', () => {
+    // Prevent unhandled stream errors during abrupt audio seeks/unmounts
+  });
+  return Readable.toWeb(nodeStream) as unknown as ReadableStream<Uint8Array>;
+}
+
+export function registerMediaProtocolHandler(): void {
+  protocol.handle(MEDIA_SCHEME, async (request) => {
+    try {
+      const url = new URL(request.url);
+
+      if (url.hostname === 'cover') {
+        const fileName = url.searchParams.get('file');
+        if (!fileName || !/^[a-f0-9]{16,40}\.(jpg|jpeg|png|webp)$/i.test(fileName)) {
+          return new Response('Invalid cover filename', { status: 400 });
+        }
+        const coverPath = path.join(app.getPath('userData'), 'covers', fileName);
+        const buf = await fsp.readFile(coverPath);
+        const ext = path.extname(fileName).toLowerCase();
+        const imgMime =
+          ext === '.png' ? 'image/png' : ext === '.webp' ? 'image/webp' : 'image/jpeg';
+        return new Response(buf, {
+          status: 200,
+          headers: {
+            'Content-Type': imgMime,
+            'Cache-Control': 'public, max-age=31536000, immutable',
+          },
+        });
+      }
+
+      const rawPath = url.searchParams.get('path');
+      if (!rawPath) {
+        return new Response('Missing path parameter', { status: 400 });
+      }
+
+      const filePath = path.resolve(rawPath);
+      const ext = path.extname(filePath).toLowerCase();
+      const mime = MIME_MAP[ext];
+      if (!mime) {
+        return new Response('Unsupported audio format', { status: 403 });
+      }
+
+      const stat = await fsp.stat(filePath);
+      if (!stat.isFile()) {
+        return new Response('Not a file', { status: 404 });
+      }
+
+      const totalSize = stat.size;
+      const rangeHeader = request.headers.get('range');
+
+      if (rangeHeader) {
+        const match = /^bytes=(\d*)-(\d*)$/i.exec(rangeHeader.trim());
+        if (!match) {
+          return new Response('Invalid Range', {
+            status: 416,
+            headers: { 'Content-Range': `bytes */${totalSize}` },
+          });
+        }
+
+        const start = match[1] ? Number.parseInt(match[1], 10) : 0;
+        const end = match[2] ? Math.min(Number.parseInt(match[2], 10), totalSize - 1) : totalSize - 1;
+
+        if (Number.isNaN(start) || Number.isNaN(end) || start > end || start >= totalSize) {
+          return new Response('Range Not Satisfiable', {
+            status: 416,
+            headers: { 'Content-Range': `bytes */${totalSize}` },
+          });
+        }
+
+        const chunkSize = end - start + 1;
+        const stream = createSafeWebStream(filePath, { start, end });
+
+        return new Response(stream, {
+          status: 206,
+          statusText: 'Partial Content',
+          headers: {
+            'Content-Type': mime,
+            'Content-Length': String(chunkSize),
+            'Content-Range': `bytes ${start}-${end}/${totalSize}`,
+            'Accept-Ranges': 'bytes',
+            'Cache-Control': 'no-cache',
+          },
+        });
+      }
+
+      const stream = createSafeWebStream(filePath);
+      return new Response(stream, {
+        status: 200,
+        headers: {
+          'Content-Type': mime,
+          'Content-Length': String(totalSize),
+          'Accept-Ranges': 'bytes',
+          'Cache-Control': 'no-cache',
+        },
+      });
+    } catch (err) {
+      console.error('Media protocol error:', err);
+      return new Response('Audio file not found', { status: 404 });
+    }
+  });
+}
