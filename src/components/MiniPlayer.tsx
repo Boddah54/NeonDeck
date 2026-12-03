@@ -157,7 +157,7 @@ export const MiniPlayer: React.FC<MiniPlayerProps> = ({
           </div>
           <div style={{ minWidth: 0 }}>
             <div className="truncate" style={{ fontSize: 12, fontWeight: 700, lineHeight: 1.2 }}>
-              {currentTrack ? currentTrack.title : 'NEONDECK'}
+              {currentTrack ? currentTrack.title : 'NeonDeck'}
             </div>
             <div className="truncate" style={{ fontSize: 10, color: 'var(--text-secondary)', lineHeight: 1.2 }}>
               {currentTrack ? currentTrack.artist : 'Mini-Player'}

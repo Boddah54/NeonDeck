@@ -19,7 +19,7 @@ import { formatDuration } from '../Library/TrackList';
 
 interface StreamBrowserProps {
   onPlayTrack: (track: Track) => void;
-  onAddTracks: (tracks: Track[]) => void;
+  onAddTracks: (tracks: Track[], playlistName?: string) => void;
   onNotify: (message: string) => void;
 }
 
@@ -96,13 +96,15 @@ export const StreamBrowser: React.FC<StreamBrowserProps> = React.memo(({
         setErrorMsg('Não foi possível extrair faixas deste link.');
         return;
       }
-      onAddTracks(imported);
+      const playlistName =
+        imported.length > 1 ? imported[0].album : undefined;
+      onAddTracks(imported, playlistName);
       onPlayTrack(imported[0]);
       setUrlInput('');
       onNotify(
         imported.length === 1
           ? `Tocando "${imported[0].title}"`
-          : `${imported.length} faixas importadas da playlist.`
+          : `Playlist "${playlistName}" criada com ${imported.length} faixas.`
       );
     } catch (err) {
       setErrorMsg(
@@ -131,7 +133,7 @@ export const StreamBrowser: React.FC<StreamBrowserProps> = React.memo(({
                 STREAMING DIRETO — YOUTUBE &amp; SOUNDCLOUD
               </h2>
               <p style={{ fontSize: 11.5, color: 'var(--text-secondary)' }}>
-                O áudio passa direto pelo Equalizador, Rack DSP e Visualizadores do NEONDECK.
+                O áudio passa direto pelo Equalizador, Rack DSP e Visualizadores do NeonDeck.
               </p>
             </div>
           </div>

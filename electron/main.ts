@@ -55,7 +55,7 @@ let savedNormalBounds: Electron.Rectangle | null = null;
 let savedMiniPosition: { x: number; y: number } | null = null;
 let currentTrayState: TrayPlaybackState = {
   isPlaying: false,
-  title: 'NEONDECK',
+  title: 'NeonDeck',
   artist: 'Aguardando faixa',
 };
 
@@ -163,14 +163,14 @@ function setMiniPlayerMode(enabled: boolean): boolean {
 function rebuildTrayMenu(): void {
   if (!tray) return;
   const trackLabel = currentTrayState.title
-    ? `${currentTrayState.title} — ${currentTrayState.artist || 'NEONDECK'}`
-    : 'NEONDECK — Pronto';
+    ? `${currentTrayState.title} — ${currentTrayState.artist || 'NeonDeck'}`
+    : 'NeonDeck — Pronto';
 
   const menu = Menu.buildFromTemplate([
     { label: trackLabel.slice(0, 64), enabled: false },
     { type: 'separator' },
     {
-      label: mainWindow?.isVisible() ? 'Ocultar NEONDECK' : 'Mostrar NEONDECK',
+      label: mainWindow?.isVisible() ? 'Ocultar NeonDeck' : 'Mostrar NeonDeck',
       click: () => toggleWindowVisibility(),
     },
     {
@@ -197,7 +197,7 @@ function rebuildTrayMenu(): void {
     },
     { type: 'separator' },
     {
-      label: 'Sair do NEONDECK',
+      label: 'Sair do NeonDeck',
       click: () => {
         isQuitting = true;
         app.quit();
@@ -206,7 +206,7 @@ function rebuildTrayMenu(): void {
   ]);
 
   tray.setContextMenu(menu);
-  tray.setToolTip(`NEONDECK — ${trackLabel.slice(0, 64)}`);
+  tray.setToolTip(`NeonDeck — ${trackLabel.slice(0, 64)}`);
 }
 
 function createTray(icon: Electron.NativeImage): void {

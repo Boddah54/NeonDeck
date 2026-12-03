@@ -144,7 +144,7 @@ export default function App() {
           if (saved.repeatMode) setRepeatMode(saved.repeatMode);
         }
       } catch (err) {
-        console.warn('Error hydrating NEONDECK state:', err);
+        console.warn('Error hydrating NeonDeck state:', err);
       } finally {
         if (active) setHydrated(true);
       }
@@ -208,7 +208,7 @@ export default function App() {
   useEffect(() => {
     void window.neondeck?.updateTrayState({
       isPlaying,
-      title: currentTrack?.title ?? 'NEONDECK',
+      title: currentTrack?.title ?? 'NeonDeck',
       artist: currentTrack?.artist ?? 'Aguardando faixa',
     });
   }, [isPlaying, currentTrack]);
@@ -358,7 +358,7 @@ export default function App() {
   }, [handleTogglePlay, handleNext, handlePrev]);
 
   const mergeImportedTracks = useCallback(
-    (incoming: Track[]) => {
+    (incoming: Track[], playlistName?: string) => {
       if (incoming.length === 0) {
         showToast('Nenhum arquivo MP3, FLAC ou WAV encontrado.');
         return;
@@ -378,7 +378,23 @@ export default function App() {
         return Array.from(set);
       });
 
-      showToast(`${incoming.length} ${incoming.length === 1 ? 'faixa importada' : 'faixas importadas'}.`);
+      if (playlistName && incoming.length > 1) {
+        const newIds = incoming.map((t) => t.id);
+        setPlaylists((prev) => [
+          ...prev,
+          {
+            id: `pl-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            name: playlistName,
+            trackIds: newIds,
+            createdAt: Date.now(),
+          },
+        ]);
+        showToast(`Playlist "${playlistName}" salva com ${incoming.length} faixas.`);
+      } else {
+        showToast(
+          `${incoming.length} ${incoming.length === 1 ? 'faixa importada' : 'faixas importadas'}.`
+        );
+      }
     },
     [showToast]
   );
@@ -447,6 +463,23 @@ export default function App() {
   // Filtered tracks for current sidebar selection
   const displayedTracks = useMemo(() => {
     if (activeFilter.kind === 'all') return tracks;
+    if (activeFilter.kind === 'local') {
+      return tracks.filter(
+        (t) =>
+          t.source !== 'youtube' &&
+          t.format !== 'YOUTUBE' &&
+          t.source !== 'soundcloud' &&
+          t.format !== 'SOUNDCLOUD'
+      );
+    }
+    if (activeFilter.kind === 'youtube') {
+      return tracks.filter((t) => t.source === 'youtube' || t.format === 'YOUTUBE');
+    }
+    if (activeFilter.kind === 'soundcloud') {
+      return tracks.filter(
+        (t) => t.source === 'soundcloud' || t.format === 'SOUNDCLOUD'
+      );
+    }
     if (activeFilter.kind === 'favorites') {
       const favSet = new Set(favoriteIds);
       return tracks.filter((t) => favSet.has(t.id));
@@ -789,7 +822,9 @@ export default function App() {
                   showToast(`Conectando stream: "${track.title}"...`);
                   void startTrack(track, false);
                 }}
-                onAddTracks={(incoming) => mergeImportedTracks(incoming)}
+                onAddTracks={(incoming, playlistName) =>
+                  mergeImportedTracks(incoming, playlistName)
+                }
                 onNotify={showToast}
               />
             </Suspense>
@@ -864,7 +899,7 @@ export default function App() {
           <div className="drop-overlay-card">
             <Upload size={38} style={{ color: 'var(--neon-cyan)' }} />
             <div style={{ fontSize: 18, fontWeight: 700 }}>
-              Solte aqui para importar no NEONDECK
+              Solte aqui para importar no NeonDeck
             </div>
             <div style={{ fontSize: 13, color: 'var(--text-secondary)' }}>
               Suporte nativo a arquivos e pastas MP3, FLAC e WAV

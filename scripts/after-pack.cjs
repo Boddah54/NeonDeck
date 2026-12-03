@@ -13,11 +13,11 @@ exports.default = async function afterPack(context) {
     'file-version': version,
     'product-version': version,
     'version-string': {
-      ProductName: 'NEONDECK',
-      FileDescription: 'NEONDECK — Synthwave Audio Player',
-      CompanyName: 'NEONDECK Studio',
-      OriginalFilename: 'NEONDECK.exe',
-      InternalName: 'NEONDECK',
+      ProductName: 'NeonDeck',
+      FileDescription: 'NeonDeck — Synthwave Audio Player',
+      CompanyName: 'NeonDeck Studio',
+      OriginalFilename: 'NeonDeck.exe',
+      InternalName: 'NeonDeck',
     },
   });
 

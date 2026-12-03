@@ -43,7 +43,7 @@ export const Titlebar: React.FC<TitlebarProps> = React.memo(({
       <div className="brand-mark">
         <div className="brand-orb" />
         <div>
-          <div className="brand-title">NEONDECK</div>
+          <div className="brand-title">NeonDeck</div>
           <div className="brand-sub">Synthwave Audio Studio</div>
         </div>
       </div>

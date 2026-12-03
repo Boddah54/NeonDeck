@@ -39,7 +39,7 @@ export async function saveAppState(state: PersistedAppState): Promise<boolean> {
     await atomicWriteJson(getStateFilePath(), state);
     return true;
   } catch (err) {
-    console.error('Failed to save NEONDECK state:', err);
+    console.error('Failed to save NeonDeck state:', err);
     return false;
   }
 }

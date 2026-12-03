@@ -1,8 +1,11 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   FileAudio,
   FolderPlus,
   Disc3,
+  HardDrive,
+  PlayCircle,
+  Cloud,
   Heart,
   ListMusic,
   Plus,
@@ -15,6 +18,9 @@ import type { Playlist, Track } from '../types/audio';
 
 export type LibraryFilter =
   | { kind: 'all' }
+  | { kind: 'local' }
+  | { kind: 'youtube' }
+  | { kind: 'soundcloud' }
   | { kind: 'favorites' }
   | { kind: 'queue' }
   | { kind: 'playlist'; playlistId: string };
@@ -52,6 +58,18 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
   const [newName, setNewName] = useState('');
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editName, setEditName] = useState('');
+
+  const { localCount, youtubeCount, soundcloudCount } = useMemo(() => {
+    let local = 0;
+    let yt = 0;
+    let sc = 0;
+    for (const t of tracks) {
+      if (t.source === 'youtube' || t.format === 'YOUTUBE') yt++;
+      else if (t.source === 'soundcloud' || t.format === 'SOUNDCLOUD') sc++;
+      else local++;
+    }
+    return { localCount: local, youtubeCount: yt, soundcloudCount: sc };
+  }, [tracks]);
 
   const submitCreate = () => {
     const trimmed = newName.trim();
@@ -98,6 +116,42 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
               <span className="nav-item-name">Todas as Faixas</span>
             </span>
             <span className="nav-badge tabular-nums">{tracks.length}</span>
+          </button>
+
+          <button
+            type="button"
+            className={`nav-item ${activeFilter.kind === 'local' ? 'active' : ''}`}
+            onClick={() => onSelectFilter({ kind: 'local' })}
+          >
+            <span className="nav-item-left">
+              <HardDrive size={14} style={{ color: 'var(--neon-green)', flexShrink: 0 }} />
+              <span className="nav-item-name">Músicas Baixadas</span>
+            </span>
+            <span className="nav-badge tabular-nums">{localCount}</span>
+          </button>
+
+          <button
+            type="button"
+            className={`nav-item ${activeFilter.kind === 'youtube' ? 'active' : ''}`}
+            onClick={() => onSelectFilter({ kind: 'youtube' })}
+          >
+            <span className="nav-item-left">
+              <PlayCircle size={14} style={{ color: '#ff5c8a', flexShrink: 0 }} />
+              <span className="nav-item-name">YouTube</span>
+            </span>
+            <span className="nav-badge tabular-nums">{youtubeCount}</span>
+          </button>
+
+          <button
+            type="button"
+            className={`nav-item ${activeFilter.kind === 'soundcloud' ? 'active' : ''}`}
+            onClick={() => onSelectFilter({ kind: 'soundcloud' })}
+          >
+            <span className="nav-item-left">
+              <Cloud size={14} style={{ color: '#ffaa44', flexShrink: 0 }} />
+              <span className="nav-item-name">SoundCloud</span>
+            </span>
+            <span className="nav-badge tabular-nums">{soundcloudCount}</span>
           </button>
 
           <button

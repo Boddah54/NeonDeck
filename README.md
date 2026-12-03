@@ -1,17 +1,18 @@
-# 🌆 NEONDECK — Synthwave Desktop Audio Player
+# 🌆 NeonDeck — Synthwave Desktop Audio Player
 
 ![Windows](https://img.shields.io/badge/Platform-Windows-00f0ff?style=for-the-badge)
 ![Electron](https://img.shields.io/badge/Electron-33-9d4edd?style=for-the-badge)
 ![React](https://img.shields.io/badge/React-18-ff2a85?style=for-the-badge)
 ![TypeScript](https://img.shields.io/badge/TypeScript-5-ffb703?style=for-the-badge)
 
-**NEONDECK** é um reprodutor de áudio moderno para Windows com estética **Cyber-Studio Synthwave**, construído com **Electron, React, TypeScript e Web Audio API**. Projetado para entregar áudio de alta fidelidade em **MP3, FLAC e WAV** com processamento DSP em 32-bit float e visuais reativos em 60 fps.
+**NeonDeck** é um reprodutor de áudio moderno para Windows com estética **Cyber-Studio Synthwave**, construído com **Electron, React, TypeScript e Web Audio API**. Projetado para entregar áudio de alta fidelidade em **MP3, FLAC e WAV** com processamento DSP em 32-bit float e visuais reativos em 60 fps.
 
 ---
 
 ## ✨ Recursos Principais
 
 - **Formatos Nativos & Streaming Online**: Reprodução com streaming e *seek* precisos para **MP3, FLAC e WAV**, além de busca e reprodução direta do **YouTube** e **SoundCloud** (links ou busca integrada) com leitura automática de metadados, capas de álbum e ficha técnica do sinal.
+- **Biblioteca Organizada por Fonte**: Seções separadas para **Músicas Baixadas**, **YouTube**, **SoundCloud**, **Favoritas**, **Fila Atual** e **Playlists** (playlists importadas por link criam automaticamente uma playlist dedicada).
 - **Equalizador Híbrido (10 Bandas ISO + Paramétrico)**:
   - Sliders de `31 Hz` a `16 kHz` + **curva de resposta interativa em tempo real** (arraste frequência/ganho, use o scroll para fator `Q` e alterne entre `Low Shelf`, `Peaking` e `High Shelf`).
   - **Preamp**, **Bypass A/B sem estalos**, **8 presets de fábrica** (incluindo *Synthwave Outrun*) e **presets customizados salvos**.
@@ -35,7 +36,7 @@
 
 ## 📥 Download
 
-Baixe a versão pronta para uso (sem precisar instalar nada) na aba **[Releases](https://github.com/Boddah54/NeonDeck/releases)** — basta executar o arquivo `NEONDECK-1.0.0-Portable.exe`.
+Baixe a versão pronta para uso (sem precisar instalar nada) na aba **[Releases](https://github.com/Boddah54/NeonDeck/releases)** — basta executar o arquivo `NeonDeck-1.1.0-Portable.exe`.
 
 ---
 

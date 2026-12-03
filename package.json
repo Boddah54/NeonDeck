@@ -1,7 +1,7 @@
 {
   "name": "neondeck",
-  "version": "1.0.0",
-  "description": "NEONDECK — Reprodutor de áudio desktop Synthwave com Equalizador Híbrido, DSP completo e Visualizador Reativo",
+  "version": "1.1.0",
+  "description": "NeonDeck — Reprodutor de áudio desktop Synthwave com Equalizador Híbrido, DSP completo e Visualizador Reativo",
   "main": "dist-electron/main.cjs",
   "private": true,
   "scripts": {

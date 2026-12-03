@@ -99,6 +99,9 @@ export const TrackList: React.FC<TrackListProps> = React.memo(({
 
   const filterTitle = useMemo(() => {
     if (activeFilter.kind === 'all') return 'Todas as Faixas';
+    if (activeFilter.kind === 'local') return 'Músicas Baixadas (MP3 / FLAC / WAV)';
+    if (activeFilter.kind === 'youtube') return 'Faixas do YouTube';
+    if (activeFilter.kind === 'soundcloud') return 'Faixas do SoundCloud';
     if (activeFilter.kind === 'favorites') return 'Favoritas';
     if (activeFilter.kind === 'queue') return 'Fila de Reprodução';
     const pl = playlists.find((p) => p.id === activeFilter.playlistId);
@@ -176,7 +179,7 @@ export const TrackList: React.FC<TrackListProps> = React.memo(({
           </div>
           <div>
             <div style={{ fontSize: 16, fontWeight: 700, marginBottom: 4 }}>
-              Sua biblioteca NEONDECK está vazia
+              Sua biblioteca NeonDeck está vazia
             </div>
             <div style={{ fontSize: 12.5, color: 'var(--text-secondary)', maxWidth: 420 }}>
               Arraste e solte arquivos ou pastas <strong>MP3, FLAC ou WAV</strong> aqui na janela,
