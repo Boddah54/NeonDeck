@@ -44,6 +44,31 @@ function createSafeWebStream(
   return Readable.toWeb(nodeStream) as unknown as ReadableStream<Uint8Array>;
 }
 
+function rewriteM3u8Manifest(
+  manifestText: string,
+  baseUrl: string,
+  sourceUrl: string
+): string {
+  const toProxyUrl = (rawUri: string) => {
+    const abs = new URL(rawUri, baseUrl).toString();
+    return `${MEDIA_SCHEME}://hls-proxy?url=${encodeURIComponent(abs)}&ref=${encodeURIComponent(sourceUrl)}`;
+  };
+
+  return manifestText
+    .split(/\r?\n/)
+    .map((line) => {
+      const trimmed = line.trim();
+      if (!trimmed) return line;
+      if (trimmed.startsWith('#')) {
+        return line.replace(/URI="([^"]+)"/g, (_m, uri: string) => {
+          return `URI="${toProxyUrl(uri)}"`;
+        });
+      }
+      return toProxyUrl(trimmed);
+    })
+    .join('\n');
+}
+
 export function registerMediaProtocolHandler(): void {
   protocol.handle(MEDIA_SCHEME, async (request) => {
     try {
@@ -65,6 +90,102 @@ export function registerMediaProtocolHandler(): void {
             'Content-Type': imgMime,
             'Cache-Control': 'public, max-age=31536000, immutable',
           },
+        });
+      }
+
+      if (url.hostname === 'hls-manifest') {
+        const sourceUrl = url.searchParams.get('url');
+        if (!sourceUrl || !detectStreamProvider(sourceUrl)) {
+          return new Response('Invalid HLS manifest URL', { status: 400 });
+        }
+
+        let resolved = await resolveAudioStream(sourceUrl);
+        let upstream = await fetch(resolved.streamUrl, {
+          headers: resolved.headers,
+          signal: request.signal,
+        });
+
+        if (upstream.status === 403 || upstream.status === 410) {
+          resolved = await resolveAudioStream(sourceUrl, {
+            forceRefresh: true,
+            skipFast: true,
+          });
+          upstream = await fetch(resolved.streamUrl, {
+            headers: resolved.headers,
+            signal: request.signal,
+          });
+        }
+
+        if (!upstream.ok) {
+          return new Response('Failed to load HLS manifest', { status: upstream.status });
+        }
+
+        const text = await upstream.text();
+        const rewritten = rewriteM3u8Manifest(text, upstream.url || resolved.streamUrl, sourceUrl);
+        return new Response(rewritten, {
+          status: 200,
+          headers: {
+            'Content-Type': 'application/vnd.apple.mpegurl',
+            'Cache-Control': 'no-cache',
+            'Access-Control-Allow-Origin': '*',
+          },
+        });
+      }
+
+      if (url.hostname === 'hls-proxy') {
+        const targetUrl = url.searchParams.get('url');
+        const refUrl = url.searchParams.get('ref');
+        if (
+          !targetUrl ||
+          !/^https?:\/\//i.test(targetUrl) ||
+          !refUrl ||
+          !detectStreamProvider(refUrl)
+        ) {
+          return new Response('Invalid HLS proxy request', { status: 400 });
+        }
+
+        const resolved = await resolveAudioStream(refUrl);
+        const rangeHeader = request.headers.get('range');
+        const reqHeaders: Record<string, string> = { ...resolved.headers };
+        if (rangeHeader) {
+          reqHeaders.Range = rangeHeader;
+        }
+
+        const upstream = await fetch(targetUrl, {
+          headers: reqHeaders,
+          signal: request.signal,
+        });
+
+        const ctype = (upstream.headers.get('content-type') || '').toLowerCase();
+        if (
+          upstream.ok &&
+          (ctype.includes('mpegurl') || targetUrl.toLowerCase().includes('.m3u8'))
+        ) {
+          const text = await upstream.text();
+          const rewritten = rewriteM3u8Manifest(text, upstream.url || targetUrl, refUrl);
+          return new Response(rewritten, {
+            status: 200,
+            headers: {
+              'Content-Type': 'application/vnd.apple.mpegurl',
+              'Cache-Control': 'no-cache',
+              'Access-Control-Allow-Origin': '*',
+            },
+          });
+        }
+
+        const outHeaders = new Headers();
+        if (ctype) outHeaders.set('Content-Type', ctype);
+        const contentLength = upstream.headers.get('content-length');
+        if (contentLength) outHeaders.set('Content-Length', contentLength);
+        const contentRange = upstream.headers.get('content-range');
+        if (contentRange) outHeaders.set('Content-Range', contentRange);
+        outHeaders.set('Accept-Ranges', upstream.headers.get('accept-ranges') || 'bytes');
+        outHeaders.set('Access-Control-Allow-Origin', '*');
+
+        return new Response(upstream.body, {
+          status: upstream.status,
+          statusText: upstream.statusText,
+          headers: outHeaders,
         });
       }
 
@@ -101,7 +222,10 @@ export function registerMediaProtocolHandler(): void {
         });
 
         if (upstream.status === 403 || upstream.status === 410) {
-          resolved = await resolveAudioStream(sourceUrl, true);
+          resolved = await resolveAudioStream(sourceUrl, {
+            forceRefresh: true,
+            skipFast: true,
+          });
           upstream = await fetch(resolved.streamUrl, {
             headers: buildHeaders(resolved.headers),
             signal: request.signal,

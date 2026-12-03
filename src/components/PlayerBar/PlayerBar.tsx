@@ -1,5 +1,6 @@
 import React, { useEffect, useRef } from 'react';
 import {
+  BookmarkPlus,
   Disc3,
   Heart,
   Pause,
@@ -22,6 +23,7 @@ interface PlayerBarProps {
   currentTrack: Track | null;
   isPlaying: boolean;
   isFavorite: boolean;
+  isSaved: boolean;
   currentTime: number;
   duration: number;
   waveformPeaks: number[] | null;
@@ -38,6 +40,7 @@ interface PlayerBarProps {
   onToggleShuffle: () => void;
   onCycleRepeat: () => void;
   onToggleFavorite: () => void;
+  onSaveCurrentTrack: () => void;
   onVolumeChange: (vol: number) => void;
   onToggleMute: () => void;
   onOpenEqTab: () => void;
@@ -47,6 +50,7 @@ export const PlayerBar: React.FC<PlayerBarProps> = React.memo(({
   currentTrack,
   isPlaying,
   isFavorite,
+  isSaved,
   currentTime,
   duration,
   waveformPeaks,
@@ -63,6 +67,7 @@ export const PlayerBar: React.FC<PlayerBarProps> = React.memo(({
   onToggleShuffle,
   onCycleRepeat,
   onToggleFavorite,
+  onSaveCurrentTrack,
   onVolumeChange,
   onToggleMute,
   onOpenEqTab,
@@ -160,6 +165,19 @@ export const PlayerBar: React.FC<PlayerBarProps> = React.memo(({
               : 'Importe MP3, FLAC ou WAV para começar'}
           </div>
         </div>
+
+        {currentTrack && !isSaved && (
+          <button
+            type="button"
+            className="neon-btn"
+            style={{ padding: '4px 8px', fontSize: 11, flexShrink: 0 }}
+            onClick={onSaveCurrentTrack}
+            title="Salvar na biblioteca (YouTube / SoundCloud)"
+          >
+            <BookmarkPlus size={13} />
+            Salvar
+          </button>
+        )}
 
         {currentTrack && (
           <button

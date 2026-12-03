@@ -18,6 +18,11 @@ export interface StreamEngineStatus {
   error?: string;
 }
 
+export interface ResolvedStreamInfo {
+  isHls: boolean;
+  duration?: number;
+}
+
 export interface Track {
   id: string;
   filePath: string;
@@ -86,6 +91,7 @@ export type RepeatMode = 'off' | 'all' | 'one';
 
 export interface PersistedAppState {
   tracks: Track[];
+  history?: Track[];
   playlists: Playlist[];
   favoriteIds: string[];
   customPresets: EqPreset[];
@@ -133,6 +139,8 @@ export interface NeondeckApi {
   searchStream: (provider: StreamProvider, query: string) => Promise<StreamSearchResult[]>;
   importStreamUrl: (url: string) => Promise<Track[]>;
   getStreamEngineStatus: () => Promise<StreamEngineStatus>;
+  resolveStreamInfo: (url: string) => Promise<ResolvedStreamInfo>;
+  prefetchStream: (url: string) => Promise<void>;
   onMediaCommand: (cb: (cmd: MediaCommand) => void) => () => void;
   onWindowStateChange: (cb: (state: WindowStateInfo) => void) => () => void;
 }

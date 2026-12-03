@@ -1,5 +1,6 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
+  BookmarkPlus,
   Disc3,
   FolderPlus,
   Heart,
@@ -19,11 +20,15 @@ interface TrackListProps {
   allTracksCount: number;
   playlists: Playlist[];
   favoriteIds: string[];
+  savedTrackIds: string[];
   activeFilter: LibraryFilter;
   currentTrackId: string | null;
   isPlaying: boolean;
   onPlayTrack: (track: Track, listContext: Track[]) => void;
   onToggleFavorite: (trackId: string) => void;
+  onSaveTrack: (track: Track) => void;
+  onClearHistory: () => void;
+  onClearSource: (source: 'youtube' | 'soundcloud') => void;
   onAddToQueue: (trackId: string) => void;
   onAddToPlaylist: (playlistId: string, trackId: string) => void;
   onRemoveTrack: (trackId: string) => void;
@@ -45,11 +50,15 @@ export const TrackList: React.FC<TrackListProps> = React.memo(({
   allTracksCount,
   playlists,
   favoriteIds,
+  savedTrackIds,
   activeFilter,
   currentTrackId,
   isPlaying,
   onPlayTrack,
   onToggleFavorite,
+  onSaveTrack,
+  onClearHistory,
+  onClearSource,
   onAddToQueue,
   onAddToPlaylist,
   onRemoveTrack,
@@ -61,6 +70,19 @@ export const TrackList: React.FC<TrackListProps> = React.memo(({
   const [sortBy, setSortBy] = useState<SortKey>('added');
   const [playlistMenuTrackId, setPlaylistMenuTrackId] = useState<string | null>(null);
   const [dragIndex, setDragIndex] = useState<number | null>(null);
+  const [confirmClearSource, setConfirmClearSource] = useState<'youtube' | 'soundcloud' | null>(
+    null
+  );
+
+  useEffect(() => {
+    setConfirmClearSource(null);
+  }, [activeFilter]);
+
+  useEffect(() => {
+    if (!confirmClearSource) return;
+    const timer = window.setTimeout(() => setConfirmClearSource(null), 4000);
+    return () => window.clearTimeout(timer);
+  }, [confirmClearSource]);
 
   const canReorder =
     (activeFilter.kind === 'playlist' || activeFilter.kind === 'queue') &&
@@ -102,6 +124,7 @@ export const TrackList: React.FC<TrackListProps> = React.memo(({
     if (activeFilter.kind === 'local') return 'Músicas Baixadas (MP3 / FLAC / WAV)';
     if (activeFilter.kind === 'youtube') return 'Faixas do YouTube';
     if (activeFilter.kind === 'soundcloud') return 'Faixas do SoundCloud';
+    if (activeFilter.kind === 'history') return 'Histórico de Reprodução';
     if (activeFilter.kind === 'favorites') return 'Favoritas';
     if (activeFilter.kind === 'queue') return 'Fila de Reprodução';
     const pl = playlists.find((p) => p.id === activeFilter.playlistId);
@@ -109,6 +132,7 @@ export const TrackList: React.FC<TrackListProps> = React.memo(({
   }, [activeFilter, playlists]);
 
   const favSet = useMemo(() => new Set(favoriteIds), [favoriteIds]);
+  const savedSet = useMemo(() => new Set(savedTrackIds), [savedTrackIds]);
 
   return (
     <section className="glass-panel library-panel">
@@ -124,6 +148,50 @@ export const TrackList: React.FC<TrackListProps> = React.memo(({
         </div>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          {activeFilter.kind === 'history' && tracks.length > 0 && (
+            <button
+              type="button"
+              className="neon-btn ghost"
+              style={{ padding: '4px 9px', fontSize: 11.5 }}
+              onClick={onClearHistory}
+              title="Limpar todo o histórico de reprodução"
+            >
+              <Trash2 size={12} />
+              Limpar Histórico
+            </button>
+          )}
+          {(activeFilter.kind === 'youtube' || activeFilter.kind === 'soundcloud') &&
+            tracks.length > 0 && (
+              <button
+                type="button"
+                className={
+                  confirmClearSource === activeFilter.kind ? 'neon-btn magenta' : 'neon-btn ghost'
+                }
+                style={{ padding: '4px 9px', fontSize: 11.5 }}
+                onClick={() => {
+                  if (confirmClearSource === activeFilter.kind) {
+                    onClearSource(activeFilter.kind);
+                    setConfirmClearSource(null);
+                  } else {
+                    setConfirmClearSource(activeFilter.kind);
+                  }
+                }}
+                title={
+                  confirmClearSource === activeFilter.kind
+                    ? 'Clique novamente para confirmar a remoção de todas as faixas desta pasta'
+                    : `Remover todas as faixas salvas de ${
+                        activeFilter.kind === 'youtube' ? 'YouTube' : 'SoundCloud'
+                      }`
+                }
+              >
+                <Trash2 size={12} />
+                {confirmClearSource === activeFilter.kind
+                  ? `Confirmar limpeza? (${tracks.length})`
+                  : activeFilter.kind === 'youtube'
+                    ? 'Limpar YouTube'
+                    : 'Limpar SoundCloud'}
+              </button>
+            )}
           <div className="search-box">
             <Search size={13} style={{ color: 'var(--text-muted)' }} />
             <input
@@ -148,7 +216,7 @@ export const TrackList: React.FC<TrackListProps> = React.memo(({
         </div>
       </div>
 
-      {allTracksCount === 0 ? (
+      {allTracksCount === 0 && activeFilter.kind !== 'history' && activeFilter.kind !== 'queue' ? (
         <div
           style={{
             flex: 1,
@@ -320,6 +388,21 @@ export const TrackList: React.FC<TrackListProps> = React.memo(({
                     position: 'relative',
                   }}
                 >
+                  {!savedSet.has(track.id) && (
+                    <button
+                      type="button"
+                      className="icon-action"
+                      style={{ color: 'var(--neon-green)' }}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onSaveTrack(track);
+                      }}
+                      title="Salvar na biblioteca"
+                    >
+                      <BookmarkPlus size={14} />
+                    </button>
+                  )}
+
                   <button
                     type="button"
                     className={`icon-action ${isFav ? 'fav' : ''}`}
@@ -407,7 +490,9 @@ export const TrackList: React.FC<TrackListProps> = React.memo(({
                         ? 'Remover da playlist'
                         : activeFilter.kind === 'queue'
                           ? 'Remover da fila'
-                          : 'Remover da biblioteca'
+                          : activeFilter.kind === 'history'
+                            ? 'Remover do histórico'
+                            : 'Remover da biblioteca'
                     }
                   >
                     <Trash2 size={13} />

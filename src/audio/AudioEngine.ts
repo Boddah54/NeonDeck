@@ -1,3 +1,4 @@
+import Hls from 'hls.js';
 import type { DspState, EqBand, Track } from '../types/audio';
 import { DEFAULT_DSP_STATE, DEFAULT_EQ_BANDS, cloneBands } from './presets';
 import { createSynthwaveImpulse } from './reverbImpulse';
@@ -28,6 +29,7 @@ interface Deck {
   audio: HTMLAudioElement;
   source: MediaElementAudioSourceNode | null;
   gain: GainNode | null;
+  hls: Hls | null;
   track: Track | null;
   crossfadeDispatched: boolean;
 }
@@ -87,6 +89,7 @@ export class AudioEngine {
   private crossfading = false;
   private crossfadeRafId: number | null = null;
   private isPlayingState = false;
+  private playRequestSeq = 0;
 
   private freqDataBuffer = new Uint8Array(1024);
   private timeDataBuffer = new Uint8Array(2048);
@@ -110,6 +113,7 @@ export class AudioEngine {
       audio,
       source: null,
       gain: null,
+      hls: null,
       track: null,
       crossfadeDispatched: false,
     };
@@ -169,9 +173,10 @@ export class AudioEngine {
     });
 
     audio.addEventListener('error', () => {
-      if (this.activeDeck === id) {
+      const hasSrc = Boolean(audio.getAttribute('src')) || Boolean(deck.hls);
+      if (this.activeDeck === id && deck.track !== null && hasSrc) {
         this.callbacks.onError?.(
-          `Não foi possível reproduzir "${deck.track?.title ?? 'faixa'}". Verifique se o arquivo existe.`
+          `Não foi possível reproduzir "${deck.track.title}".`
         );
       }
     });
@@ -355,11 +360,81 @@ export class AudioEngine {
     el.webkitPreservesPitch = this.dsp.preservesPitch;
   }
 
+  private detachDeckHls(deck: Deck): void {
+    if (deck.hls) {
+      try {
+        deck.hls.destroy();
+      } catch {
+        // ignore
+      }
+      deck.hls = null;
+    }
+  }
+
+  private async loadDeckSource(deck: Deck, track: Track): Promise<void> {
+    this.detachDeckHls(deck);
+
+    const isStream = track.source === 'youtube' || track.source === 'soundcloud';
+    const sourceUrl = track.sourceUrl || track.filePath;
+
+    if (isStream && window.neondeck?.resolveStreamInfo && Hls.isSupported()) {
+      try {
+        const info = await window.neondeck.resolveStreamInfo(sourceUrl);
+        if (info.isHls) {
+          const manifestUrl = `neondeck-media://hls-manifest?url=${encodeURIComponent(sourceUrl)}`;
+          await new Promise<void>((resolve, reject) => {
+            const hls = new Hls({
+              enableWorker: false,
+              lowLatencyMode: false,
+              maxBufferLength: 30,
+              maxMaxBufferLength: 60,
+            });
+            deck.hls = hls;
+
+            let settled = false;
+            let retried = false;
+
+            hls.on(Hls.Events.MANIFEST_PARSED, () => {
+              if (!settled) {
+                settled = true;
+                resolve();
+              }
+            });
+
+            hls.on(Hls.Events.ERROR, (_evt, data) => {
+              if (!data.fatal) return;
+              if (!retried && data.type === Hls.ErrorTypes.NETWORK_ERROR) {
+                retried = true;
+                hls.startLoad();
+                return;
+              }
+              if (!settled) {
+                settled = true;
+                reject(new Error(`HLS error: ${data.details}`));
+              }
+            });
+
+            hls.loadSource(manifestUrl);
+            hls.attachMedia(deck.audio);
+          });
+          return;
+        }
+      } catch (err) {
+        console.warn('HLS resolve/load failed, falling back to direct stream:', err);
+        this.detachDeckHls(deck);
+      }
+    }
+
+    deck.audio.src = buildTrackMediaUrl(track);
+  }
+
   public async playTrack(track: Track, useCrossfade = false): Promise<void> {
+    const seq = ++this.playRequestSeq;
     const ctx = this.ensureGraph();
     if (ctx.state === 'suspended') {
       await ctx.resume();
     }
+    if (seq !== this.playRequestSeq) return;
 
     const canCrossfade =
       useCrossfade &&
@@ -368,12 +443,13 @@ export class AudioEngine {
       this.getCurrentDeck().track !== null;
 
     if (canCrossfade) {
-      await this.crossfadeToTrack(track);
+      await this.crossfadeToTrack(track, seq);
       return;
     }
 
     this.cancelCrossfade();
     const standby = this.getStandbyDeck();
+    this.detachDeckHls(standby);
     standby.audio.pause();
     standby.audio.removeAttribute('src');
     standby.track = null;
@@ -387,14 +463,18 @@ export class AudioEngine {
     }
     deck.track = track;
     deck.crossfadeDispatched = false;
-    deck.audio.src = buildTrackMediaUrl(track);
-    this.applyDeckPlaybackRate(deck);
 
     try {
+      await this.loadDeckSource(deck, track);
+      if (seq !== this.playRequestSeq) return;
+      this.applyDeckPlaybackRate(deck);
       await deck.audio.play();
+      if (seq !== this.playRequestSeq) return;
       this.isPlayingState = true;
       this.callbacks.onPlayStateChange?.(true);
     } catch (err) {
+      if (seq !== this.playRequestSeq) return;
+      if (err instanceof DOMException && err.name === 'AbortError') return;
       console.error('playTrack error:', err);
       this.callbacks.onError?.(`Erro ao reproduzir "${track.title}".`);
     }
@@ -408,7 +488,7 @@ export class AudioEngine {
     this.crossfading = false;
   }
 
-  private async crossfadeToTrack(nextTrack: Track): Promise<void> {
+  private async crossfadeToTrack(nextTrack: Track, seq = this.playRequestSeq): Promise<void> {
     const ctx = this.ensureGraph();
     this.cancelCrossfade();
 
@@ -418,16 +498,20 @@ export class AudioEngine {
 
     incoming.track = nextTrack;
     incoming.crossfadeDispatched = false;
-    incoming.audio.src = buildTrackMediaUrl(nextTrack);
-    this.applyDeckPlaybackRate(incoming);
 
     if (incoming.gain) {
       incoming.gain.gain.setValueAtTime(0, ctx.currentTime);
     }
 
     try {
+      await this.loadDeckSource(incoming, nextTrack);
+      if (seq !== this.playRequestSeq) return;
+      this.applyDeckPlaybackRate(incoming);
       await incoming.audio.play();
+      if (seq !== this.playRequestSeq) return;
     } catch (err) {
+      if (seq !== this.playRequestSeq) return;
+      if (err instanceof DOMException && err.name === 'AbortError') return;
       console.error('Crossfade play error:', err);
       await this.playTrack(nextTrack, false);
       return;
@@ -455,6 +539,7 @@ export class AudioEngine {
       } else {
         this.crossfading = false;
         this.crossfadeRafId = null;
+        this.detachDeckHls(outgoing);
         outgoing.audio.pause();
         outgoing.audio.removeAttribute('src');
         outgoing.track = null;
@@ -766,6 +851,13 @@ export class AudioEngine {
   public getSampleRate(): number {
     return this.ctx?.sampleRate ?? 48000;
   }
+
+  public getDebugDeckAudio(): HTMLAudioElement {
+    return this.getCurrentDeck().audio;
+  }
 }
 
 export const audioEngine = new AudioEngine();
+if (typeof window !== 'undefined') {
+  (window as unknown as { __neondeckEngine?: AudioEngine }).__neondeckEngine = audioEngine;
+}

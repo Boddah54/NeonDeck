@@ -55,6 +55,8 @@ const SHORTCUTS_INFO = [
 export default function App() {
   const [hydrated, setHydrated] = useState(false);
   const [tracks, setTracks] = useState<Track[]>([]);
+  const [history, setHistory] = useState<Track[]>([]);
+  const [transientTracks, setTransientTracks] = useState<Track[]>([]);
   const [playlists, setPlaylists] = useState<Playlist[]>([]);
   const [favoriteIds, setFavoriteIds] = useState<string[]>([]);
   const [queueIds, setQueueIds] = useState<string[]>([]);
@@ -98,11 +100,15 @@ export default function App() {
     toastTimerRef.current = window.setTimeout(() => setToastMsg(null), 3200);
   }, []);
 
+  const savedTrackIds = useMemo(() => tracks.map((t) => t.id), [tracks]);
+
   const trackMap = useMemo(() => {
     const map = new Map<string, Track>();
+    for (const t of transientTracks) map.set(t.id, t);
+    for (const t of history) map.set(t.id, t);
     for (const t of tracks) map.set(t.id, t);
     return map;
-  }, [tracks]);
+  }, [tracks, history, transientTracks]);
 
   const currentTrack = useMemo(
     () => (currentTrackId ? trackMap.get(currentTrackId) ?? null : null),
@@ -126,6 +132,9 @@ export default function App() {
           if (Array.isArray(saved.tracks)) {
             setTracks(saved.tracks);
             setQueueIds(saved.tracks.map((t) => t.id));
+          }
+          if (Array.isArray(saved.history)) {
+            setHistory(saved.history);
           }
           if (Array.isArray(saved.playlists)) setPlaylists(saved.playlists);
           if (Array.isArray(saved.favoriteIds)) setFavoriteIds(saved.favoriteIds);
@@ -160,6 +169,7 @@ export default function App() {
     const timer = window.setTimeout(() => {
       const payload: PersistedAppState = {
         tracks,
+        history,
         playlists,
         favoriteIds,
         customPresets,
@@ -180,6 +190,7 @@ export default function App() {
   }, [
     hydrated,
     tracks,
+    history,
     playlists,
     favoriteIds,
     customPresets,
@@ -247,9 +258,21 @@ export default function App() {
       setCurrentTrackId(track.id);
       setCurrentTime(0);
       setDuration(track.duration || 0);
+      setHistory((prev) => [track, ...prev.filter((h) => h.id !== track.id)].slice(0, 150));
+
+      // Pre-resolve the next track in the queue if it's an online stream
+      const list = queueIds;
+      const idx = list.indexOf(track.id);
+      if (idx !== -1 && idx + 1 < list.length) {
+        const nextTrack = trackMap.get(list[idx + 1]);
+        if (nextTrack && (nextTrack.source === 'youtube' || nextTrack.source === 'soundcloud')) {
+          void window.neondeck?.prefetchStream(nextTrack.sourceUrl || nextTrack.filePath);
+        }
+      }
+
       await audioEngine.playTrack(track, useCrossfade);
     },
-    []
+    [queueIds, trackMap]
   );
 
   const getNextTrackId = useCallback(
@@ -392,11 +415,77 @@ export default function App() {
         showToast(`Playlist "${playlistName}" salva com ${incoming.length} faixas.`);
       } else {
         showToast(
-          `${incoming.length} ${incoming.length === 1 ? 'faixa importada' : 'faixas importadas'}.`
+          `${incoming.length} ${incoming.length === 1 ? 'faixa salva' : 'faixas salvas'}.`
         );
       }
     },
     [showToast]
+  );
+
+  const handlePlayStreamTracks = useCallback(
+    (incoming: Track[]) => {
+      if (incoming.length === 0) return;
+      setTransientTracks((prev) => {
+        const map = new Map(prev.map((t) => [t.id, t]));
+        for (const t of incoming) map.set(t.id, t);
+        return Array.from(map.values());
+      });
+      setQueueIds(incoming.map((t) => t.id));
+      showToast(`Conectando stream: "${incoming[0].title}"...`);
+      void startTrack(incoming[0], false);
+    },
+    [showToast, startTrack]
+  );
+
+  const handleSaveSingleTrack = useCallback(
+    (track: Track) => {
+      mergeImportedTracks([track]);
+    },
+    [mergeImportedTracks]
+  );
+
+  const handleClearHistory = useCallback(() => {
+    setHistory([]);
+    showToast('Histórico limpo.');
+  }, [showToast]);
+
+  const handleClearSource = useCallback(
+    (source: 'youtube' | 'soundcloud') => {
+      const isTarget = (t: Track) =>
+        source === 'youtube'
+          ? t.source === 'youtube' || t.format === 'YOUTUBE'
+          : t.source === 'soundcloud' || t.format === 'SOUNDCLOUD';
+
+      const toRemove = tracks.filter(isTarget);
+      if (toRemove.length === 0) return;
+      const removedIds = new Set(toRemove.map((t) => t.id));
+
+      // Se a faixa em reprodução atual pertencer à fonte limpa, mantém em transientTracks para não quebrar a PlayerBar
+      if (currentTrackId && removedIds.has(currentTrackId)) {
+        const playingTrack = toRemove.find((t) => t.id === currentTrackId);
+        if (playingTrack) {
+          setTransientTracks((prev) =>
+            prev.some((t) => t.id === playingTrack.id) ? prev : [...prev, playingTrack]
+          );
+        }
+      }
+
+      setTracks((prev) => prev.filter((t) => !removedIds.has(t.id)));
+      setQueueIds((prev) => prev.filter((id) => !removedIds.has(id)));
+      setFavoriteIds((prev) => prev.filter((id) => !removedIds.has(id)));
+      setPlaylists((prev) =>
+        prev.map((p) => ({
+          ...p,
+          trackIds: p.trackIds.filter((id) => !removedIds.has(id)),
+        }))
+      );
+
+      const label = source === 'youtube' ? 'YouTube' : 'SoundCloud';
+      showToast(
+        `${toRemove.length} ${toRemove.length === 1 ? 'faixa removida' : 'faixas removidas'} de ${label}.`
+      );
+    },
+    [tracks, currentTrackId, showToast]
   );
 
   const handleImportFiles = useCallback(async () => {
@@ -480,9 +569,12 @@ export default function App() {
         (t) => t.source === 'soundcloud' || t.format === 'SOUNDCLOUD'
       );
     }
+    if (activeFilter.kind === 'history') {
+      return history;
+    }
     if (activeFilter.kind === 'favorites') {
       const favSet = new Set(favoriteIds);
-      return tracks.filter((t) => favSet.has(t.id));
+      return Array.from(trackMap.values()).filter((t) => favSet.has(t.id));
     }
     if (activeFilter.kind === 'queue') {
       return queueIds
@@ -494,7 +586,7 @@ export default function App() {
     return pl.trackIds
       .map((id) => trackMap.get(id))
       .filter((t): t is Track => Boolean(t));
-  }, [activeFilter, tracks, favoriteIds, queueIds, playlists, trackMap]);
+  }, [activeFilter, tracks, history, favoriteIds, queueIds, playlists, trackMap]);
 
   const handlePlayFromList = useCallback(
     (track: Track, listContext: Track[]) => {
@@ -575,6 +667,11 @@ export default function App() {
 
       if (activeFilter.kind === 'queue') {
         setQueueIds((prev) => prev.filter((id) => id !== trackId));
+        return;
+      }
+
+      if (activeFilter.kind === 'history') {
+        setHistory((prev) => prev.filter((t) => t.id !== trackId));
         return;
       }
 
@@ -753,6 +850,7 @@ export default function App() {
       <div className="workspace-body">
         <Sidebar
           tracks={tracks}
+          historyCount={history.length}
           favoriteIds={favoriteIds}
           queueIds={queueIds}
           playlists={playlists}
@@ -786,11 +884,15 @@ export default function App() {
                 allTracksCount={tracks.length}
                 playlists={playlists}
                 favoriteIds={favoriteIds}
+                savedTrackIds={savedTrackIds}
                 activeFilter={activeFilter}
                 currentTrackId={currentTrackId}
                 isPlaying={isPlaying}
                 onPlayTrack={handlePlayFromList}
                 onToggleFavorite={toggleFavorite}
+                onSaveTrack={handleSaveSingleTrack}
+                onClearHistory={handleClearHistory}
+                onClearSource={handleClearSource}
                 onAddToQueue={addToQueue}
                 onAddToPlaylist={addToPlaylist}
                 onRemoveTrack={removeTrackFromContext}
@@ -818,11 +920,9 @@ export default function App() {
               }
             >
               <StreamBrowser
-                onPlayTrack={(track) => {
-                  showToast(`Conectando stream: "${track.title}"...`);
-                  void startTrack(track, false);
-                }}
-                onAddTracks={(incoming, playlistName) =>
+                savedTrackIds={savedTrackIds}
+                onPlayTracks={handlePlayStreamTracks}
+                onSaveTracks={(incoming, playlistName) =>
                   mergeImportedTracks(incoming, playlistName)
                 }
                 onNotify={showToast}
@@ -873,6 +973,7 @@ export default function App() {
         currentTrack={currentTrack}
         isPlaying={isPlaying}
         isFavorite={Boolean(currentTrack && favoriteIds.includes(currentTrack.id))}
+        isSaved={Boolean(currentTrack && savedTrackIds.includes(currentTrack.id))}
         currentTime={currentTime}
         duration={duration}
         waveformPeaks={waveformPeaks}
@@ -889,6 +990,7 @@ export default function App() {
         onToggleShuffle={() => setShuffle((s) => !s)}
         onCycleRepeat={cycleRepeat}
         onToggleFavorite={() => currentTrack && toggleFavorite(currentTrack.id)}
+        onSaveCurrentTrack={() => currentTrack && handleSaveSingleTrack(currentTrack)}
         onVolumeChange={(v) => updateDsp({ volume: v, muted: false })}
         onToggleMute={() => updateDsp({ muted: !dsp.muted })}
         onOpenEqTab={() => setActiveTab((t) => (t === 'studio' ? 'stage' : 'studio'))}

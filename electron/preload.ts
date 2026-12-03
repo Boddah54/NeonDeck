@@ -34,6 +34,8 @@ const api: NeondeckApi = {
     ipcRenderer.invoke('stream:search', provider, query),
   importStreamUrl: (url: string) => ipcRenderer.invoke('stream:importUrl', url),
   getStreamEngineStatus: () => ipcRenderer.invoke('stream:status'),
+  resolveStreamInfo: (url: string) => ipcRenderer.invoke('stream:resolveInfo', url),
+  prefetchStream: (url: string) => ipcRenderer.invoke('stream:prefetch', url),
 
   onMediaCommand: (cb: (cmd: MediaCommand) => void) => {
     const handler = (_event: Electron.IpcRendererEvent, cmd: MediaCommand) => cb(cmd);

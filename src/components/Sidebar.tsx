@@ -6,6 +6,7 @@ import {
   HardDrive,
   PlayCircle,
   Cloud,
+  History,
   Heart,
   ListMusic,
   Plus,
@@ -21,12 +22,14 @@ export type LibraryFilter =
   | { kind: 'local' }
   | { kind: 'youtube' }
   | { kind: 'soundcloud' }
+  | { kind: 'history' }
   | { kind: 'favorites' }
   | { kind: 'queue' }
   | { kind: 'playlist'; playlistId: string };
 
 interface SidebarProps {
   tracks: Track[];
+  historyCount: number;
   favoriteIds: string[];
   queueIds: string[];
   playlists: Playlist[];
@@ -42,6 +45,7 @@ interface SidebarProps {
 
 export const Sidebar: React.FC<SidebarProps> = React.memo(({
   tracks,
+  historyCount,
   favoriteIds,
   queueIds,
   playlists,
@@ -152,6 +156,18 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
               <span className="nav-item-name">SoundCloud</span>
             </span>
             <span className="nav-badge tabular-nums">{soundcloudCount}</span>
+          </button>
+
+          <button
+            type="button"
+            className={`nav-item ${activeFilter.kind === 'history' ? 'active' : ''}`}
+            onClick={() => onSelectFilter({ kind: 'history' })}
+          >
+            <span className="nav-item-left">
+              <History size={14} style={{ color: 'var(--neon-violet)', flexShrink: 0 }} />
+              <span className="nav-item-name">Histórico</span>
+            </span>
+            <span className="nav-badge tabular-nums">{historyCount}</span>
           </button>
 
           <button

@@ -1,11 +1,12 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Bookmark,
+  BookmarkCheck,
   Disc3,
   Globe,
   Link2,
   Loader2,
   Play,
-  Plus,
   Search,
   Sparkles,
 } from 'lucide-react';
@@ -18,8 +19,9 @@ import type {
 import { formatDuration } from '../Library/TrackList';
 
 interface StreamBrowserProps {
-  onPlayTrack: (track: Track) => void;
-  onAddTracks: (tracks: Track[], playlistName?: string) => void;
+  savedTrackIds: string[];
+  onPlayTracks: (tracks: Track[]) => void;
+  onSaveTracks: (tracks: Track[], playlistName?: string) => void;
   onNotify: (message: string) => void;
 }
 
@@ -45,24 +47,32 @@ function searchResultToTrack(res: StreamSearchResult): Track {
 }
 
 export const StreamBrowser: React.FC<StreamBrowserProps> = React.memo(({
-  onPlayTrack,
-  onAddTracks,
+  savedTrackIds,
+  onPlayTracks,
+  onSaveTracks,
   onNotify,
 }) => {
   const [provider, setProvider] = useState<StreamProvider>('youtube');
   const [query, setQuery] = useState('');
   const [urlInput, setUrlInput] = useState('');
   const [searching, setSearching] = useState(false);
-  const [importingUrl, setImportingUrl] = useState(false);
+  const [importingUrl, setImportingUrl] = useState<'play' | 'save' | null>(null);
   const [results, setResults] = useState<StreamSearchResult[]>([]);
   const [status, setStatus] = useState<StreamEngineStatus | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  const hoverTimerRef = useRef<number | null>(null);
+  const savedSet = useMemo(() => new Set(savedTrackIds), [savedTrackIds]);
 
   useEffect(() => {
     window.neondeck
       ?.getStreamEngineStatus()
       .then((s) => setStatus(s))
       .catch(() => setStatus({ ready: false, error: 'Status indisponível' }));
+
+    return () => {
+      if (hoverTimerRef.current) window.clearTimeout(hoverTimerRef.current);
+    };
   }, []);
 
   const handleSearch = async (e?: React.FormEvent) => {
@@ -84,11 +94,10 @@ export const StreamBrowser: React.FC<StreamBrowserProps> = React.memo(({
     }
   };
 
-  const handleImportUrl = async (e?: React.FormEvent) => {
-    e?.preventDefault();
+  const handleUrlAction = async (mode: 'play' | 'save') => {
     const cleaned = urlInput.trim();
     if (!cleaned || importingUrl) return;
-    setImportingUrl(true);
+    setImportingUrl(mode);
     setErrorMsg(null);
     try {
       const imported = await window.neondeck.importStreamUrl(cleaned);
@@ -96,23 +105,32 @@ export const StreamBrowser: React.FC<StreamBrowserProps> = React.memo(({
         setErrorMsg('Não foi possível extrair faixas deste link.');
         return;
       }
-      const playlistName =
-        imported.length > 1 ? imported[0].album : undefined;
-      onAddTracks(imported, playlistName);
-      onPlayTrack(imported[0]);
+      if (mode === 'save') {
+        const playlistName = imported.length > 1 ? imported[0].album : undefined;
+        onSaveTracks(imported, playlistName);
+        onNotify(
+          imported.length === 1
+            ? `"${imported[0].title}" salva na biblioteca.`
+            : `Playlist "${playlistName}" salva com ${imported.length} faixas.`
+        );
+      } else {
+        onPlayTracks(imported);
+      }
       setUrlInput('');
-      onNotify(
-        imported.length === 1
-          ? `Tocando "${imported[0].title}"`
-          : `Playlist "${playlistName}" criada com ${imported.length} faixas.`
-      );
     } catch (err) {
       setErrorMsg(
         err instanceof Error ? err.message : 'Link inválido ou indisponível.'
       );
     } finally {
-      setImportingUrl(false);
+      setImportingUrl(null);
     }
+  };
+
+  const schedulePrefetch = (sourceUrl: string) => {
+    if (hoverTimerRef.current) window.clearTimeout(hoverTimerRef.current);
+    hoverTimerRef.current = window.setTimeout(() => {
+      void window.neondeck?.prefetchStream(sourceUrl);
+    }, 180);
   };
 
   return (
@@ -133,7 +151,7 @@ export const StreamBrowser: React.FC<StreamBrowserProps> = React.memo(({
                 STREAMING DIRETO — YOUTUBE &amp; SOUNDCLOUD
               </h2>
               <p style={{ fontSize: 11.5, color: 'var(--text-secondary)' }}>
-                O áudio passa direto pelo Equalizador, Rack DSP e Visualizadores do NeonDeck.
+                Ouvir grava no Histórico; clique em <strong>Salvar</strong> para manter na pasta YouTube ou SoundCloud.
               </p>
             </div>
           </div>
@@ -154,7 +172,13 @@ export const StreamBrowser: React.FC<StreamBrowserProps> = React.memo(({
         </div>
 
         {/* Direct URL import */}
-        <form onSubmit={handleImportUrl} className="stream-form-row">
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            void handleUrlAction('play');
+          }}
+          className="stream-form-row"
+        >
           <div className="search-box" style={{ flex: 1, width: 'auto' }}>
             <Link2 size={14} style={{ color: 'var(--neon-magenta)' }} />
             <input
@@ -165,15 +189,30 @@ export const StreamBrowser: React.FC<StreamBrowserProps> = React.memo(({
           </div>
           <button
             type="submit"
-            className="neon-btn magenta"
-            disabled={importingUrl || !urlInput.trim()}
+            className="neon-btn"
+            disabled={importingUrl !== null || !urlInput.trim()}
+            title="Ouvir agora (vai apenas para o Histórico)"
           >
-            {importingUrl ? (
+            {importingUrl === 'play' ? (
               <Loader2 size={14} className="spin" />
             ) : (
               <Play size={14} fill="currentColor" />
             )}
-            Importar &amp; Tocar
+            Tocar
+          </button>
+          <button
+            type="button"
+            className="neon-btn magenta"
+            disabled={importingUrl !== null || !urlInput.trim()}
+            onClick={() => void handleUrlAction('save')}
+            title="Salvar link/playlist na sua biblioteca"
+          >
+            {importingUrl === 'save' ? (
+              <Loader2 size={14} className="spin" />
+            ) : (
+              <Bookmark size={14} />
+            )}
+            Salvar
           </button>
         </form>
 
@@ -241,79 +280,99 @@ export const StreamBrowser: React.FC<StreamBrowserProps> = React.memo(({
           <div className="stream-empty">
             <Sparkles size={28} style={{ color: 'var(--neon-violet)' }} />
             <div style={{ fontWeight: 600 }}>Pronto para tocar músicas online</div>
-            <div style={{ fontSize: 12, color: 'var(--text-muted)', maxWidth: 420 }}>
-              Busque artistas e faixas Synthwave, Lo-Fi ou qualquer gênero acima, ou cole uma URL
-              direta para reproduzir imediatamente com EQ e visualizador.
+            <div style={{ fontSize: 12, color: 'var(--text-muted)', maxWidth: 440 }}>
+              Busque artistas e faixas acima para ouvir na hora (salvo no Histórico) ou clique em{' '}
+              <strong>Salvar</strong> para guardar na pasta YouTube ou SoundCloud.
             </div>
           </div>
         ) : (
           <div className="stream-results-grid">
-            {results.map((item) => (
-              <article key={item.id} className="stream-card">
-                <div className="stream-thumb">
-                  {item.thumbnailUrl ? (
-                    <img src={item.thumbnailUrl} alt="" loading="lazy" />
-                  ) : (
-                    <Disc3 size={28} style={{ color: 'var(--neon-cyan)' }} />
-                  )}
-                  <span
-                    className={`format-pill ${item.source === 'youtube' ? 'YOUTUBE' : 'SOUNDCLOUD'}`}
-                    style={{ position: 'absolute', top: 8, left: 8 }}
-                  >
-                    {item.source === 'youtube' ? 'YOUTUBE' : 'SOUNDCLOUD'}
-                  </span>
-                  {item.duration > 0 && (
-                    <span className="stream-duration tabular-nums">
-                      {formatDuration(item.duration)}
+            {results.map((item) => {
+              const isSaved = savedSet.has(item.id);
+              return (
+                <article
+                  key={item.id}
+                  className="stream-card"
+                  onMouseEnter={() => schedulePrefetch(item.sourceUrl)}
+                >
+                  <div className="stream-thumb">
+                    {item.thumbnailUrl ? (
+                      <img src={item.thumbnailUrl} alt="" loading="lazy" />
+                    ) : (
+                      <Disc3 size={28} style={{ color: 'var(--neon-cyan)' }} />
+                    )}
+                    <span
+                      className={`format-pill ${item.source === 'youtube' ? 'YOUTUBE' : 'SOUNDCLOUD'}`}
+                      style={{ position: 'absolute', top: 8, left: 8 }}
+                    >
+                      {item.source === 'youtube' ? 'YOUTUBE' : 'SOUNDCLOUD'}
                     </span>
-                  )}
-                </div>
-
-                <div style={{ padding: '10px 12px', display: 'flex', flexDirection: 'column', gap: 6, flex: 1 }}>
-                  <div
-                    className="truncate"
-                    style={{ fontSize: 13, fontWeight: 700, color: 'var(--text-primary)' }}
-                    title={item.title}
-                  >
-                    {item.title}
-                  </div>
-                  <div
-                    className="truncate"
-                    style={{ fontSize: 11.5, color: 'var(--text-secondary)' }}
-                    title={item.artist}
-                  >
-                    {item.artist}
+                    {item.duration > 0 && (
+                      <span className="stream-duration tabular-nums">
+                        {formatDuration(item.duration)}
+                      </span>
+                    )}
                   </div>
 
-                  <div style={{ display: 'flex', gap: 6, marginTop: 'auto', paddingTop: 4 }}>
-                    <button
-                      type="button"
-                      className="neon-btn"
-                      style={{ flex: 1, padding: '5px 8px', fontSize: 11.5 }}
-                      onClick={() => {
-                        const track = searchResultToTrack(item);
-                        onAddTracks([track]);
-                        onPlayTrack(track);
-                      }}
+                  <div style={{ padding: '10px 12px', display: 'flex', flexDirection: 'column', gap: 6, flex: 1 }}>
+                    <div
+                      className="truncate"
+                      style={{ fontSize: 13, fontWeight: 700, color: 'var(--text-primary)' }}
+                      title={item.title}
                     >
-                      <Play size={12} fill="currentColor" />
-                      Tocar
-                    </button>
-                    <button
-                      type="button"
-                      className="neon-btn ghost"
-                      style={{ padding: '5px 8px', fontSize: 11.5 }}
-                      title="Adicionar à biblioteca sem tocar agora"
-                      onClick={() => {
-                        onAddTracks([searchResultToTrack(item)]);
-                      }}
+                      {item.title}
+                    </div>
+                    <div
+                      className="truncate"
+                      style={{ fontSize: 11.5, color: 'var(--text-secondary)' }}
+                      title={item.artist}
                     >
-                      <Plus size={13} />
-                    </button>
+                      {item.artist}
+                    </div>
+
+                    <div style={{ display: 'flex', gap: 6, marginTop: 'auto', paddingTop: 4 }}>
+                      <button
+                        type="button"
+                        className="neon-btn"
+                        style={{ flex: 1, padding: '5px 8px', fontSize: 11.5 }}
+                        onClick={() => onPlayTracks([searchResultToTrack(item)])}
+                      >
+                        <Play size={12} fill="currentColor" />
+                        Tocar
+                      </button>
+                      <button
+                        type="button"
+                        className={`neon-btn ${isSaved ? '' : 'magenta'}`}
+                        style={{
+                          padding: '5px 9px',
+                          fontSize: 11.5,
+                          ...(isSaved
+                            ? {
+                                borderColor: 'rgba(0, 245, 160, 0.45)',
+                                color: 'var(--neon-green)',
+                                background: 'rgba(0, 245, 160, 0.1)',
+                              }
+                            : {}),
+                        }}
+                        title={
+                          isSaved
+                            ? 'Já salva na sua biblioteca'
+                            : `Salvar na pasta ${item.source === 'youtube' ? 'YouTube' : 'SoundCloud'}`
+                        }
+                        onClick={() => {
+                          if (!isSaved) {
+                            onSaveTracks([searchResultToTrack(item)]);
+                          }
+                        }}
+                      >
+                        {isSaved ? <BookmarkCheck size={13} /> : <Bookmark size={13} />}
+                        {isSaved ? 'Salva' : 'Salvar'}
+                      </button>
+                    </div>
                   </div>
-                </div>
-              </article>
-            ))}
+                </article>
+              );
+            })}
           </div>
         )}
       </section>

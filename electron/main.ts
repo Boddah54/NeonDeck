@@ -23,7 +23,11 @@ import { registerMediaProtocolHandler, registerMediaSchemePrivileges } from './p
 import {
   getStreamEngineStatus,
   importStreamUrl,
+  prefetchStream,
+  resolveAudioStream,
   searchStream,
+  warmSoundCloudClientId,
+  warmYouTubeVisitorData,
 } from './streaming';
 import {
   getCachedWaveform,
@@ -372,6 +376,16 @@ function setupIpcHandlers(): void {
   ipcMain.handle('stream:importUrl', async (_event, url: string) =>
     importStreamUrl(url)
   );
+  ipcMain.handle('stream:resolveInfo', async (_event, url: string) => {
+    const resolved = await resolveAudioStream(url);
+    return {
+      isHls: resolved.isHls,
+      duration: resolved.duration,
+    };
+  });
+  ipcMain.handle('stream:prefetch', async (_event, url: string) => {
+    await prefetchStream(url);
+  });
 }
 
 async function runSmokeTest(win: BrowserWindow): Promise<void> {
@@ -417,6 +431,84 @@ async function runSmokeTest(win: BrowserWindow): Promise<void> {
   const miniOk = miniBounds.width === MINI_WIDTH && miniBounds.height === MINI_HEIGHT;
   const restoredOk = restoredBounds.width >= 1020 && restoredBounds.height >= 680;
 
+  let soundcloudCheck: Record<string, unknown> | undefined;
+  if (process.argv.includes('--test-soundcloud')) {
+    soundcloudCheck = await win.webContents.executeJavaScript(`(async () => {
+      const engine = window.__neondeckEngine;
+      if (!engine) return { ok: false, error: 'Missing __neondeckEngine' };
+      const tracks = await window.neondeck.importStreamUrl('https://soundcloud.com/encassator/kill-eva-encassator-psycho-dreams');
+      if (!tracks.length) return { ok: false, error: 'No tracks imported' };
+      const track = tracks[0];
+      await engine.playTrack(track, false);
+      const deckAudio = engine.getDebugDeckAudio();
+      if (!deckAudio) return { ok: false, error: 'No active audio element' };
+      await new Promise((resolve) => {
+        const start = Date.now();
+        const poll = () => {
+          if (Number.isFinite(deckAudio.duration) && deckAudio.duration > 60) {
+            resolve();
+            return;
+          }
+          if (Date.now() - start > 15000) {
+            resolve();
+            return;
+          }
+          setTimeout(poll, 200);
+        };
+        poll();
+      });
+      const initialDuration = deckAudio.duration;
+      engine.seek(45);
+      await new Promise((r) => setTimeout(r, 1200));
+      const afterSeekTime = deckAudio.currentTime;
+      engine.stop();
+      return {
+        ok: Number.isFinite(initialDuration) && initialDuration > 100 && afterSeekTime >= 45,
+        initialDuration,
+        afterSeekTime,
+      };
+    })()`);
+  }
+
+  let youtubeCheck: Record<string, unknown> | undefined;
+  if (process.argv.includes('--test-youtube')) {
+    youtubeCheck = await win.webContents.executeJavaScript(`(async () => {
+      const engine = window.__neondeckEngine;
+      if (!engine) return { ok: false, error: 'Missing __neondeckEngine' };
+      const tracks = await window.neondeck.importStreamUrl('https://www.youtube.com/watch?v=4NRXx6U8ABQ');
+      if (!tracks.length) return { ok: false, error: 'No YouTube tracks imported' };
+      const track = tracks[0];
+      await engine.playTrack(track, false);
+      const deckAudio = engine.getDebugDeckAudio();
+      if (!deckAudio) return { ok: false, error: 'No active audio element' };
+      await new Promise((resolve) => {
+        const start = Date.now();
+        const poll = () => {
+          if (Number.isFinite(deckAudio.duration) && deckAudio.duration > 180) {
+            resolve();
+            return;
+          }
+          if (Date.now() - start > 15000) {
+            resolve();
+            return;
+          }
+          setTimeout(poll, 200);
+        };
+        poll();
+      });
+      const initialDuration = deckAudio.duration;
+      engine.seek(60);
+      await new Promise((r) => setTimeout(r, 1200));
+      const afterSeekTime = deckAudio.currentTime;
+      engine.stop();
+      return {
+        ok: Number.isFinite(initialDuration) && initialDuration > 180 && afterSeekTime >= 60,
+        initialDuration,
+        afterSeekTime,
+      };
+    })()`);
+  }
+
   const report = {
     ok:
       check.hasApi &&
@@ -425,10 +517,14 @@ async function runSmokeTest(win: BrowserWindow): Promise<void> {
       check.rootChildren > 0 &&
       miniOk &&
       restoredOk &&
+      (soundcloudCheck ? Boolean(soundcloudCheck.ok) : true) &&
+      (youtubeCheck ? Boolean(youtubeCheck.ok) : true) &&
       consoleErrors.length === 0,
     check,
     miniBounds,
     restoredBounds,
+    soundcloudCheck,
+    youtubeCheck,
     consoleErrors,
   };
   console.log('SMOKE_TEST_REPORT=' + JSON.stringify(report));
@@ -455,6 +551,9 @@ app.whenReady().then(() => {
 
   if (IS_SMOKE_TEST) {
     void runSmokeTest(mainWindow);
+  } else {
+    void warmSoundCloudClientId();
+    void warmYouTubeVisitorData();
   }
 });
 
