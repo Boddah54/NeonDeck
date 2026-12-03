@@ -11,8 +11,8 @@
 
 ## ✨ Recursos Principais
 
-- **Formatos Nativos & Streaming Online**: Reprodução com streaming e *seek* precisos para **MP3, FLAC e WAV**, além de busca e reprodução direta do **YouTube** e **SoundCloud** (links ou busca integrada) com leitura automática de metadados, capas de álbum e ficha técnica do sinal.
-- **Biblioteca Organizada por Fonte**: Seções separadas para **Músicas Baixadas**, **YouTube**, **SoundCloud**, **Favoritas**, **Fila Atual** e **Playlists** (playlists importadas por link criam automaticamente uma playlist dedicada).
+- **Formatos Nativos & Streaming Online**: Reprodução com streaming e *seek* precisos para **MP3, FLAC e WAV**, além de busca e reprodução rápida via APIs nativas do **YouTube** (InnerTube) e **SoundCloud** (API v2 com streaming HLS completo via `hls.js` e fallback `yt-dlp`), com leitura automática de metadados, capas de álbum e ficha técnica do sinal.
+- **Biblioteca Organizada por Fonte**: Seções separadas para **Músicas Baixadas**, **YouTube**, **SoundCloud**, **Histórico**, **Favoritas**, **Fila Atual** e **Playlists**. Ouvir músicas online grava automaticamente no **Histórico**, enquanto o botão **Salvar** guarda suas faixas escolhidas nas pastas **YouTube** / **SoundCloud** (com botões **Limpar YouTube**, **Limpar SoundCloud** e **Limpar Histórico** para remoção em massa; playlists importadas por link criam automaticamente uma playlist dedicada).
 - **Equalizador Híbrido (10 Bandas ISO + Paramétrico)**:
   - Sliders de `31 Hz` a `16 kHz` + **curva de resposta interativa em tempo real** (arraste frequência/ganho, use o scroll para fator `Q` e alterne entre `Low Shelf`, `Peaking` e `High Shelf`).
   - **Preamp**, **Bypass A/B sem estalos**, **8 presets de fábrica** (incluindo *Synthwave Outrun*) e **presets customizados salvos**.
@@ -26,7 +26,7 @@
   2. **Neon Spectrum** — 64 barras logarítmicas com *peak-hold* e reflexo no piso.
   3. **Cyber Oscilloscope** — osciloscópio estéreo L/R estilo CRT.
   4. **Orbital Ring** — espectro radial ao redor da capa do álbum.
-  5. **Mandala Tunnel** — túnel geométrico infinito de mandalas simétricas que gira e se distorce com a música.
+  5. **Mandala Tunnel** — túnel psicodélico infinito com movimentos ultra-suaves independentes de FPS, brilho aditivo, dispersão cromática e **6 arquétipos de geometria sagrada** (Lótus Bézier, Poligrama Dual, Flor da Vida, Superfórmula/Espirógrafo, Rede Cristalina e Filigrana Cósmica).
 - **Experiência Desktop Windows**:
   - **Barra de progresso com Waveform real** (com cache local).
   - **Mini-Player flutuante** compacto (`332×76 px`) com cantos arredondados e sempre no topo.

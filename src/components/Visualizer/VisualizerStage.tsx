@@ -3,6 +3,7 @@ import { Maximize2, Minimize2 } from 'lucide-react';
 import { audioEngine } from '../../audio/AudioEngine';
 import type { Track, VisualizerMode } from '../../types/audio';
 import {
+  createMandalaState,
   drawCyberOscilloscope,
   drawMandalaTunnel,
   drawNeonSpectrum,
@@ -42,7 +43,7 @@ export const VisualizerStage: React.FC<VisualizerStageProps> = React.memo(({
   const isPlayingRef = useRef(isPlaying);
   const coverImgRef = useRef<HTMLImageElement | null>(null);
   const gridOffsetRef = useRef({ value: 0 });
-  const tunnelOffsetRef = useRef({ value: 0 });
+  const mandalaStateRef = useRef(createMandalaState());
   const peaksRef = useRef(new Float32Array(64));
   const sizeRef = useRef({ width: 1, height: 1 });
 
@@ -93,8 +94,9 @@ export const VisualizerStage: React.FC<VisualizerStageProps> = React.memo(({
         return;
       }
 
-      // Throttle idle ambient animation to ~24fps when paused
-      if (!isPlayingRef.current && nowMs - lastRenderMs < 42) {
+      // Throttle idle ambient animation (~35fps in mandala mode, ~24fps otherwise)
+      const idleIntervalMs = modeRef.current === 'mandala' ? 28 : 42;
+      if (!isPlayingRef.current && nowMs - lastRenderMs < idleIntervalMs) {
         rafId = requestAnimationFrame(render);
         return;
       }
@@ -151,7 +153,7 @@ export const VisualizerStage: React.FC<VisualizerStageProps> = React.memo(({
           drawOrbitalRing(frame);
           break;
         case 'mandala':
-          drawMandalaTunnel(frame, tunnelOffsetRef.current);
+          drawMandalaTunnel(frame, mandalaStateRef.current);
           break;
       }
 

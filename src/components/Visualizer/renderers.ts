@@ -359,11 +359,126 @@ export function drawOrbitalRing(frame: VisualizerFrame): void {
   ctx.shadowBlur = 0;
 }
 
-const MANDALA_PALETTE = ['#00f0ff', '#9d4edd', '#ff2a85', '#ffb703'];
+export interface MandalaState {
+  depth: number;
+  spinPhase: number;
+  huePhase: number;
+  morphPhase: number;
+  smoothBass: number;
+  smoothMid: number;
+  smoothHigh: number;
+  smoothBands: Float32Array;
+  lastTimeSec: number;
+}
+
+export function createMandalaState(): MandalaState {
+  return {
+    depth: 0,
+    spinPhase: 0,
+    huePhase: 190,
+    morphPhase: 0,
+    smoothBass: 0,
+    smoothMid: 0,
+    smoothHigh: 0,
+    smoothBands: new Float32Array(32),
+    lastTimeSec: 0,
+  };
+}
+
+const SYMMETRIES = [6, 8, 10, 12, 16];
+
+function clamp01(v: number): number {
+  return v < 0 ? 0 : v > 1 ? 1 : v;
+}
+
+function smoothstep(edge0: number, edge1: number, x: number): number {
+  if (edge0 === edge1) return x >= edge1 ? 1 : 0;
+  const t = clamp01((x - edge0) / (edge1 - edge0));
+  return t * t * (3 - 2 * t);
+}
+
+function hsla(h: number, s: number, l: number, a: number): string {
+  const hue = ((h % 360) + 360) % 360;
+  return `hsla(${hue.toFixed(1)}, ${s}%, ${l}%, ${clamp01(a).toFixed(3)})`;
+}
+
+function sampleBand(bands: Float32Array, norm: number): number {
+  const n = bands.length;
+  if (n === 0) return 0;
+  const wrapped = ((norm % 1) + 1) % 1;
+  const pos = wrapped * (n - 1);
+  const i0 = Math.floor(pos);
+  const i1 = Math.min(n - 1, i0 + 1);
+  const frac = pos - i0;
+  return bands[i0] * (1 - frac) + bands[i1] * frac;
+}
+
+function emaStep(current: number, target: number, dt: number, attack: number, release: number): number {
+  const rate = target >= current ? attack : release;
+  const alpha = 1 - Math.exp(-dt * rate);
+  return current + (target - current) * alpha;
+}
+
+function strokeNeonPath(
+  ctx: CanvasRenderingContext2D,
+  hue: number,
+  sat: number,
+  light: number,
+  lineWidth: number,
+  alpha: number,
+  glowScale = 3.2
+): void {
+  if (alpha <= 0.005) return;
+  ctx.lineJoin = 'round';
+  ctx.lineCap = 'round';
+  ctx.strokeStyle = hsla(hue, sat, Math.max(42, light - 8), alpha * 0.28);
+  ctx.lineWidth = lineWidth * glowScale;
+  ctx.stroke();
+
+  ctx.strokeStyle = hsla(hue, Math.min(100, sat + 5), Math.min(88, light + 12), alpha * 0.92);
+  ctx.lineWidth = lineWidth;
+  ctx.stroke();
+}
+
+function drawSeedOfLifeCore(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  radius: number,
+  phase: number,
+  hue: number,
+  bass: number,
+  high: number
+): void {
+  const petalR = Math.max(8, radius * (0.48 + bass * 0.14));
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(cx, cy, petalR, 0, Math.PI * 2);
+  strokeNeonPath(ctx, hue + 25, 95, 68, 1.3, 0.36 + bass * 0.28, 3.0);
+
+  for (let i = 0; i < 6; i++) {
+    const a = (i / 6) * Math.PI * 2 + phase * 0.55;
+    const px = cx + Math.cos(a) * petalR;
+    const py = cy + Math.sin(a) * petalR;
+    ctx.beginPath();
+    ctx.arc(px, py, petalR, 0, Math.PI * 2);
+    strokeNeonPath(ctx, hue + i * 18, 92, 66, 1.05, 0.24 + high * 0.24, 2.8);
+  }
+
+  ctx.beginPath();
+  ctx.arc(cx, cy, petalR * 2, 0, Math.PI * 2);
+  strokeNeonPath(ctx, hue + 95, 95, 72, 1.15, 0.28 + bass * 0.22, 3.2);
+  ctx.restore();
+}
+
+interface AnchorPoint {
+  x: number;
+  y: number;
+}
 
 export function drawMandalaTunnel(
   frame: VisualizerFrame,
-  tunnelOffsetRef: { value: number }
+  state: MandalaState
 ): void {
   const {
     ctx,
@@ -371,7 +486,6 @@ export function drawMandalaTunnel(
     height,
     timeSec,
     freq,
-    timeDomain,
     bassEnergy,
     midEnergy,
     highEnergy,
@@ -379,132 +493,446 @@ export function drawMandalaTunnel(
     isPlaying,
   } = frame;
 
-  // Motion-trail persistence void
-  ctx.fillStyle = 'rgba(6, 3, 16, 0.28)';
-  ctx.fillRect(0, 0, width, height);
+  // Frame-rate independent delta time clamped to prevent jumps after tab switches
+  const rawDt = state.lastTimeSec > 0 ? timeSec - state.lastTimeSec : 0.016;
+  const dt = Math.min(0.05, Math.max(0.001, rawDt));
+  state.lastTimeSec = timeSec;
 
-  const cx = width * 0.5;
-  const cy = height * 0.5;
-  const maxDim = Math.max(width, height);
+  // Smooth audio envelopes (fast attack, silky release)
+  state.smoothBass = emaStep(state.smoothBass, bassEnergy, dt, 8.5, 3.2);
+  state.smoothMid = emaStep(state.smoothMid, midEnergy, dt, 6.0, 2.5);
+  state.smoothHigh = emaStep(state.smoothHigh, highEnergy, dt, 7.5, 3.0);
 
-  // Advance infinite tunnel depth speed with bass energy
-  const speed = (isPlaying ? 0.48 + bassEnergy * 2.35 * reactivity : 0.16) * 0.016;
-  tunnelOffsetRef.value = (tunnelOffsetRef.value + speed) % 1;
-
-  // Dynamic geometric symmetry modulated by mid/high energy
-  const symmetryOptions = [6, 8, 10, 12];
-  const symIdx = Math.min(
-    symmetryOptions.length - 1,
-    Math.floor((midEnergy * 0.65 + highEnergy * 0.45) * reactivity * symmetryOptions.length)
-  );
-  const folds = symmetryOptions[Math.max(0, symIdx)];
-  const pointsPerRing = folds * 4;
-  const layerCount = 18;
-
-  // Subtle radial vortex glow at tunnel vanishing center
-  const coreRadius = Math.min(width, height) * (0.14 + bassEnergy * 0.16 * reactivity);
-  const coreGlow = ctx.createRadialGradient(cx, cy, 0, cx, cy, coreRadius * 2.2);
-  coreGlow.addColorStop(0, `rgba(0, 240, 255, ${0.32 + bassEnergy * 0.35})`);
-  coreGlow.addColorStop(0.45, `rgba(255, 42, 133, ${0.18 + midEnergy * 0.25})`);
-  coreGlow.addColorStop(1, 'rgba(6, 3, 16, 0)');
-  ctx.fillStyle = coreGlow;
-  ctx.fillRect(0, 0, width, height);
-
-  const prevRingPts: Array<{ x: number; y: number }> = [];
-
-  // Render layers back-to-front (deepest z -> closest z)
-  for (let l = layerCount - 1; l >= 0; l--) {
-    const rawZ = (l + (1 - tunnelOffsetRef.value)) / layerCount;
-    const z = Math.max(0.06, rawZ);
-    const baseRadius = maxDim * (0.048 / Math.pow(z, 1.32));
-    const depthFade = Math.min(1, (1 - z * 0.85) * 1.15);
-
-    const twistDir = l % 2 === 0 ? 1 : -1;
-    const rotation =
-      timeSec * 0.38 * twistDir + z * (1.8 + midEnergy * 1.9 * reactivity) * twistDir;
-
-    const color = MANDALA_PALETTE[(l + Math.floor(timeSec * 0.8)) % MANDALA_PALETTE.length];
-    const currentPts: Array<{ x: number; y: number }> = [];
-
-    // Outer distorted geometric mandala polygon
-    ctx.beginPath();
-    for (let p = 0; p <= pointsPerRing; p++) {
-      const idx = p % pointsPerRing;
-      const theta = (idx / pointsPerRing) * Math.PI * 2 + rotation;
-
-      // Mirror FFT across each mandala fold for crisp kaleidoscope symmetry
-      const foldPos = (idx % (pointsPerRing / folds)) / (pointsPerRing / folds);
-      const mirrored = foldPos <= 0.5 ? foldPos * 2 : (1 - foldPos) * 2;
-      const bin = Math.min(freq.length - 1, Math.floor(mirrored * 96 + (l % 4) * 12));
-      const fftAmp = (freq[bin] / 255) * reactivity;
-
-      const waveIdx = Math.floor(mirrored * (timeDomain.length * 0.25)) % timeDomain.length;
-      const waveOffset = ((timeDomain[waveIdx] - 128) / 128) * 0.26 * reactivity;
-
-      // Sharp geometric star/polygon lobe modulation
-      const petal = Math.cos(folds * (theta - rotation));
-      const r =
-        baseRadius *
-        (1 +
-          petal * (0.14 + bassEnergy * 0.28 * reactivity) +
-          fftAmp * 0.42 +
-          waveOffset);
-
-      const x = cx + Math.cos(theta) * r;
-      const y = cy + Math.sin(theta) * r;
-
-      if (p < pointsPerRing) {
-        currentPts.push({ x, y });
-      }
-      if (p === 0) ctx.moveTo(x, y);
-      else ctx.lineTo(x, y);
+  const bandCount = state.smoothBands.length;
+  const maxBin = Math.min(freq.length - 1, 180);
+  for (let i = 0; i < bandCount; i++) {
+    const t0 = i / bandCount;
+    const t1 = (i + 1) / bandCount;
+    const b0 = Math.floor(Math.pow(t0, 1.55) * maxBin);
+    const b1 = Math.max(b0 + 1, Math.floor(Math.pow(t1, 1.55) * maxBin));
+    let sum = 0;
+    for (let b = b0; b < b1 && b < freq.length; b++) {
+      sum += freq[b];
     }
-    ctx.closePath();
-
-    ctx.strokeStyle = color;
-    ctx.globalAlpha = Math.max(0.08, depthFade * (0.55 + highEnergy * 0.45));
-    ctx.lineWidth = Math.max(0.8, (1 - z) * 2.6 + bassEnergy * 1.1);
-    ctx.stroke();
-
-    // Inner counter-rotated geometric sacred star wireframe on foreground/mid layers
-    if (l % 2 === 0 && z < 0.78) {
-      ctx.beginPath();
-      const innerSides = folds;
-      const innerStep = Math.max(2, Math.floor(innerSides / 2) - 1);
-      for (let s = 0; s <= innerSides; s++) {
-        const vIdx = (s * innerStep) % innerSides;
-        const angle = (vIdx / innerSides) * Math.PI * 2 - rotation * 0.85;
-        const bin = Math.min(freq.length - 1, s * 6 + 10);
-        const rInner = baseRadius * (0.58 + (freq[bin] / 255) * 0.24 * reactivity);
-        const ix = cx + Math.cos(angle) * rInner;
-        const iy = cy + Math.sin(angle) * rInner;
-        if (s === 0) ctx.moveTo(ix, iy);
-        else ctx.lineTo(ix, iy);
-      }
-      ctx.closePath();
-      ctx.strokeStyle = MANDALA_PALETTE[(l + 2) % MANDALA_PALETTE.length];
-      ctx.globalAlpha = Math.max(0.06, depthFade * 0.45);
-      ctx.lineWidth = Math.max(0.7, (1 - z) * 1.5);
-      ctx.stroke();
-    }
-
-    // Radial tunnel depth ribs linking symmetry vertices between consecutive layers
-    if (prevRingPts.length === currentPts.length && currentPts.length > 0) {
-      const stride = Math.max(1, Math.floor(pointsPerRing / folds));
-      ctx.beginPath();
-      for (let k = 0; k < currentPts.length; k += stride) {
-        ctx.moveTo(prevRingPts[k].x, prevRingPts[k].y);
-        ctx.lineTo(currentPts[k].x, currentPts[k].y);
-      }
-      ctx.strokeStyle = 'rgba(0, 240, 255, 0.35)';
-      ctx.globalAlpha = Math.max(0.05, depthFade * 0.32);
-      ctx.lineWidth = 0.9;
-      ctx.stroke();
-    }
-
-    prevRingPts.length = 0;
-    for (const pt of currentPts) prevRingPts.push(pt);
+    const target = sum / Math.max(1, b1 - b0) / 255;
+    state.smoothBands[i] = emaStep(state.smoothBands[i], target, dt, 7.0, 3.2);
   }
 
+  // Continuous phase integration (never reverses or snaps)
+  state.depth += dt * (isPlaying ? 0.62 + state.smoothBass * 1.35 * reactivity : 0.22);
+  state.spinPhase += dt * (isPlaying ? 0.14 + state.smoothMid * 0.38 * reactivity : 0.07);
+  state.huePhase =
+    (state.huePhase +
+      dt * (isPlaying ? 14 + state.smoothHigh * 34 * reactivity + state.smoothBass * 14 : 6)) %
+    360;
+  state.morphPhase += dt * (isPlaying ? 0.08 + state.smoothMid * 0.12 : 0.035);
+
+  const minDim = Math.min(width, height);
+  const maxDim = Math.max(width, height);
+
+  // Silky phosphor motion-trail background
+  ctx.globalCompositeOperation = 'source-over';
+  ctx.globalAlpha = 1;
+  ctx.fillStyle = 'rgba(5, 2, 14, 0.20)';
+  ctx.fillRect(0, 0, width, height);
+
+  // Subtle Lissajous vanishing point drift
+  const baseCx = width * 0.5 + Math.sin(timeSec * 0.23) * minDim * 0.025;
+  const baseCy = height * 0.5 + Math.cos(timeSec * 0.19) * minDim * 0.02;
+
+  // Iridescent 4-stop cosmic vortex nebula backdrop
+  const coreRadius = minDim * (0.18 + state.smoothBass * 0.14 * reactivity);
+  const nebulaGrad = ctx.createRadialGradient(
+    baseCx,
+    baseCy,
+    coreRadius * 0.06,
+    baseCx,
+    baseCy,
+    maxDim * 0.72
+  );
+  nebulaGrad.addColorStop(0, hsla(state.huePhase, 96, 62, 0.26 + state.smoothBass * 0.18));
+  nebulaGrad.addColorStop(0.28, hsla(state.huePhase + 55, 92, 54, 0.16 + state.smoothMid * 0.14));
+  nebulaGrad.addColorStop(0.62, hsla(state.huePhase + 135, 88, 42, 0.09 + state.smoothHigh * 0.08));
+  nebulaGrad.addColorStop(1, 'rgba(5, 2, 14, 0)');
+  ctx.fillStyle = nebulaGrad;
+  ctx.fillRect(0, 0, width, height);
+
+  // Additive psychedelic glow mode for all sacred geometry layers
+  ctx.globalCompositeOperation = 'lighter';
+
+  drawSeedOfLifeCore(
+    ctx,
+    baseCx,
+    baseCy,
+    minDim * 0.075,
+    state.spinPhase,
+    state.huePhase,
+    state.smoothBass * reactivity,
+    state.smoothHigh * reactivity
+  );
+
+  const layerCount = 16;
+  const headIndex = Math.floor(state.depth);
+  let prevAnchors: AnchorPoint[] = [];
+
+  for (let k = layerCount; k >= 1; k--) {
+    const ringId = headIndex + k;
+    const z = (ringId - state.depth) / layerCount; // continuous in (0, 1] per ringId
+    const depthAlpha = smoothstep(1.0, 0.76, z) * smoothstep(0.0, 0.13, z);
+    if (depthAlpha < 0.01) {
+      prevAnchors = [];
+      continue;
+    }
+
+    // Smooth curved 3D tunnel trajectory (near layers stay centered, deep layers snake gently)
+    const layerCx =
+      baseCx + Math.sin(ringId * 0.24 + state.spinPhase * 0.65) * minDim * 0.085 * z * z;
+    const layerCy =
+      baseCy + Math.cos(ringId * 0.21 - state.spinPhase * 0.52) * minDim * 0.075 * z * z;
+
+    const baseRadius = maxDim * (0.044 / Math.pow(Math.max(0.055, z), 1.36));
+    const chamber = Math.abs(Math.floor(ringId / 3));
+    const folds = SYMMETRIES[chamber % SYMMETRIES.length];
+
+    const twistDir = ringId % 2 === 0 ? 1 : -1;
+    const rotation = state.spinPhase * (0.85 + (ringId % 3) * 0.18) * twistDir + ringId * 0.26;
+
+    const ringHue = state.huePhase + ringId * 22 + z * 85;
+    const accentHue = ringHue + 48 + Math.sin(state.morphPhase + ringId * 0.4) * 24;
+    const prismHue = ringHue + 125;
+
+    const lineW = Math.max(0.75, (1 - z) * 2.2 + state.smoothBass * 0.85);
+    const layerAlpha = depthAlpha * (0.58 + state.smoothHigh * 0.36);
+    const archetype = ((ringId % 6) + 6) % 6;
+
+    const currAnchors: AnchorPoint[] = [];
+    const bandShift = ((ringId * 0.13) % 1 + 1) % 1;
+
+    switch (archetype) {
+      case 0: {
+        // Archetype 0: Sacred Bezier Lotus
+        const petalsPath = new Path2D();
+        const ribPath = new Path2D();
+        for (let f = 0; f < folds; f++) {
+          const frac = f / folds;
+          const a = frac * Math.PI * 2 + rotation;
+          const band = sampleBand(state.smoothBands, (frac + bandShift) % 1) * reactivity;
+          const tipR =
+            baseRadius * (1.02 + state.smoothBass * 0.24 * reactivity + band * 0.34);
+          const rootR = baseRadius * (0.48 + state.smoothMid * 0.08);
+          const halfSpread = (Math.PI / folds) * (0.92 + Math.sin(state.morphPhase + f) * 0.06);
+          const ctrlR = tipR * (0.78 + band * 0.16);
+
+          const x0 = layerCx + Math.cos(a) * rootR;
+          const y0 = layerCy + Math.sin(a) * rootR;
+          const xTip = layerCx + Math.cos(a) * tipR;
+          const yTip = layerCy + Math.sin(a) * tipR;
+          const cxL = layerCx + Math.cos(a - halfSpread) * ctrlR;
+          const cyL = layerCy + Math.sin(a - halfSpread) * ctrlR;
+          const cxR = layerCx + Math.cos(a + halfSpread) * ctrlR;
+          const cyR = layerCy + Math.sin(a + halfSpread) * ctrlR;
+
+          petalsPath.moveTo(x0, y0);
+          petalsPath.quadraticCurveTo(cxL, cyL, xTip, yTip);
+          petalsPath.quadraticCurveTo(cxR, cyR, x0, y0);
+
+          ribPath.moveTo(x0, y0);
+          ribPath.lineTo(xTip, yTip);
+          currAnchors.push({ x: xTip, y: yTip });
+        }
+
+        ctx.fillStyle = hsla(ringHue, 90, 56, depthAlpha * (0.06 + state.smoothMid * 0.08));
+        ctx.fill(petalsPath);
+
+        ctx.strokeStyle = hsla(ringHue, 95, 58, layerAlpha * 0.26);
+        ctx.lineWidth = lineW * 3.1;
+        ctx.stroke(petalsPath);
+        ctx.strokeStyle = hsla(ringHue, 98, 72, layerAlpha * 0.92);
+        ctx.lineWidth = lineW;
+        ctx.stroke(petalsPath);
+
+        ctx.strokeStyle = hsla(accentHue, 95, 74, layerAlpha * 0.5);
+        ctx.lineWidth = Math.max(0.6, lineW * 0.65);
+        ctx.stroke(ribPath);
+        break;
+      }
+
+      case 1: {
+        // Archetype 1: Dual Counter-Rotated Polygram / Sacred Star + Circumscribed Polygon
+        const step = folds >= 12 ? 5 : folds >= 8 ? 3 : 2;
+        const starPts: AnchorPoint[] = [];
+
+        // Circumscribed polygon
+        ctx.beginPath();
+        for (let f = 0; f <= folds; f++) {
+          const idx = f % folds;
+          const a = (idx / folds) * Math.PI * 2 + rotation;
+          const band = sampleBand(state.smoothBands, (idx / folds + bandShift) % 1) * reactivity;
+          const r = baseRadius * (1.04 + band * 0.22 + state.smoothBass * 0.14 * reactivity);
+          const x = layerCx + Math.cos(a) * r;
+          const y = layerCy + Math.sin(a) * r;
+          if (f < folds) {
+            starPts.push({ x, y });
+            currAnchors.push({ x, y });
+          }
+          if (f === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        }
+        ctx.closePath();
+        ctx.fillStyle = hsla(prismHue, 85, 52, depthAlpha * 0.055);
+        ctx.fill();
+        strokeNeonPath(ctx, prismHue, 92, 66, lineW * 0.9, layerAlpha * 0.72, 2.8);
+
+        // Star {folds / step}
+        ctx.beginPath();
+        for (let s = 0; s <= folds; s++) {
+          const vIdx = (s * step) % folds;
+          const pt = starPts[vIdx];
+          if (s === 0) ctx.moveTo(pt.x, pt.y);
+          else ctx.lineTo(pt.x, pt.y);
+        }
+        ctx.closePath();
+        strokeNeonPath(ctx, ringHue, 96, 68, lineW, layerAlpha * 0.9, 3.2);
+
+        // Counter-rotated inner sacred star
+        ctx.beginPath();
+        const innerR = baseRadius * (0.64 + state.smoothMid * 0.16 * reactivity);
+        for (let s = 0; s <= folds; s++) {
+          const vIdx = (s * step) % folds;
+          const a = (vIdx / folds) * Math.PI * 2 - rotation * 0.8 + Math.PI / folds;
+          const ix = layerCx + Math.cos(a) * innerR;
+          const iy = layerCy + Math.sin(a) * innerR;
+          if (s === 0) ctx.moveTo(ix, iy);
+          else ctx.lineTo(ix, iy);
+        }
+        ctx.closePath();
+        strokeNeonPath(ctx, accentHue, 96, 70, lineW * 0.85, layerAlpha * 0.82, 2.9);
+        break;
+      }
+
+      case 2: {
+        // Archetype 2: Flower of Life / Overlapping Sacred Lenses
+        const orbitR = baseRadius * (0.72 + state.smoothBass * 0.12 * reactivity);
+        const lensR = baseRadius * (0.34 + state.smoothMid * 0.12 * reactivity);
+
+        ctx.beginPath();
+        for (let f = 0; f < folds; f++) {
+          const frac = f / folds;
+          const a = frac * Math.PI * 2 + rotation;
+          const band = sampleBand(state.smoothBands, (frac + bandShift) % 1) * reactivity;
+          const cxLens = layerCx + Math.cos(a) * (orbitR + band * baseRadius * 0.14);
+          const cyLens = layerCy + Math.sin(a) * (orbitR + band * baseRadius * 0.14);
+          const rLocal = lensR * (0.9 + band * 0.25);
+
+          ctx.moveTo(cxLens + rLocal, cyLens);
+          ctx.arc(cxLens, cyLens, rLocal, 0, Math.PI * 2);
+
+          currAnchors.push({
+            x: layerCx + Math.cos(a) * (orbitR + rLocal * 0.85),
+            y: layerCy + Math.sin(a) * (orbitR + rLocal * 0.85),
+          });
+        }
+        ctx.fillStyle = hsla(ringHue, 90, 56, depthAlpha * 0.045);
+        ctx.fill();
+        strokeNeonPath(ctx, ringHue, 94, 66, lineW * 0.88, layerAlpha * 0.82, 2.9);
+
+        // Outer binding halo circle
+        ctx.beginPath();
+        ctx.arc(layerCx, layerCy, orbitR + lensR * 0.92, 0, Math.PI * 2);
+        strokeNeonPath(ctx, accentHue, 96, 70, lineW * 0.95, layerAlpha * 0.72, 3.0);
+        break;
+      }
+
+      case 3: {
+        // Archetype 3: Superformula Harmonic Spirograph + Chromatic Prism Echo
+        const totalPts = folds * 6;
+        const buildSuperCurve = (scale: number, phaseOffset: number, anchorOut?: AnchorPoint[]) => {
+          ctx.beginPath();
+          for (let p = 0; p <= totalPts; p++) {
+            const idx = p % totalPts;
+            const localA = (idx / totalPts) * Math.PI * 2;
+            const a = localA + rotation + phaseOffset;
+            const band =
+              sampleBand(state.smoothBands, ((idx / totalPts) + bandShift) % 1) * reactivity;
+
+            const h1 = Math.cos(folds * localA) * (0.14 + state.smoothBass * 0.14 * reactivity);
+            const h2 =
+              Math.cos(2 * folds * localA + state.morphPhase) *
+              (0.08 + state.smoothMid * 0.09 * reactivity);
+            const h3 =
+              Math.sin(3 * folds * localA - state.morphPhase * 0.7) *
+              (0.05 + state.smoothHigh * 0.07 * reactivity);
+
+            const r = baseRadius * scale * (0.94 + h1 + h2 + h3 + band * 0.28);
+            const x = layerCx + Math.cos(a) * r;
+            const y = layerCy + Math.sin(a) * r;
+
+            if (anchorOut && idx < totalPts && idx % 6 === 0) {
+              anchorOut.push({ x, y });
+            }
+            if (p === 0) ctx.moveTo(x, y);
+            else ctx.lineTo(x, y);
+          }
+          ctx.closePath();
+        };
+
+        // Chromatic dispersion echo ring
+        buildSuperCurve(1.035, 0.018);
+        strokeNeonPath(ctx, prismHue, 96, 64, lineW * 0.85, layerAlpha * 0.48, 2.8);
+
+        // Primary luminous curve
+        buildSuperCurve(1.0, 0, currAnchors);
+        ctx.fillStyle = hsla(ringHue, 88, 52, depthAlpha * (0.06 + state.smoothBass * 0.06));
+        ctx.fill();
+        strokeNeonPath(ctx, ringHue, 96, 70, lineW * 1.05, layerAlpha * 0.94, 3.2);
+        break;
+      }
+
+      case 4: {
+        // Archetype 4: Crystalline Lattice / Kaleidoscope Faceted Diamonds
+        const facetPath = new Path2D();
+        const innerFacetPath = new Path2D();
+        const halfStep = Math.PI / folds;
+
+        for (let f = 0; f < folds; f++) {
+          const frac = f / folds;
+          const a = frac * Math.PI * 2 + rotation;
+          const band = sampleBand(state.smoothBands, (frac + bandShift) % 1) * reactivity;
+
+          const rOuter = baseRadius * (1.08 + band * 0.3 + state.smoothBass * 0.18 * reactivity);
+          const rSide = baseRadius * (0.74 + state.smoothMid * 0.12 * reactivity);
+          const rInner = baseRadius * (0.44 + band * 0.1);
+
+          const xOuter = layerCx + Math.cos(a) * rOuter;
+          const yOuter = layerCy + Math.sin(a) * rOuter;
+          const xLeft = layerCx + Math.cos(a - halfStep * 0.72) * rSide;
+          const yLeft = layerCy + Math.sin(a - halfStep * 0.72) * rSide;
+          const xRight = layerCx + Math.cos(a + halfStep * 0.72) * rSide;
+          const yRight = layerCy + Math.sin(a + halfStep * 0.72) * rSide;
+          const xInner = layerCx + Math.cos(a) * rInner;
+          const yInner = layerCy + Math.sin(a) * rInner;
+
+          facetPath.moveTo(xOuter, yOuter);
+          facetPath.lineTo(xRight, yRight);
+          facetPath.lineTo(xInner, yInner);
+          facetPath.lineTo(xLeft, yLeft);
+          facetPath.closePath();
+
+          innerFacetPath.moveTo(xLeft, yLeft);
+          innerFacetPath.lineTo(xRight, yRight);
+          innerFacetPath.moveTo(xOuter, yOuter);
+          innerFacetPath.lineTo(xInner, yInner);
+
+          currAnchors.push({ x: xOuter, y: yOuter });
+        }
+
+        ctx.fillStyle = hsla(ringHue, 90, 56, depthAlpha * 0.075);
+        ctx.fill(facetPath);
+        ctx.strokeStyle = hsla(ringHue, 96, 62, layerAlpha * 0.28);
+        ctx.lineWidth = lineW * 3.0;
+        ctx.stroke(facetPath);
+        ctx.strokeStyle = hsla(ringHue, 98, 72, layerAlpha * 0.92);
+        ctx.lineWidth = lineW;
+        ctx.stroke(facetPath);
+
+        ctx.strokeStyle = hsla(accentHue, 95, 74, layerAlpha * 0.62);
+        ctx.lineWidth = Math.max(0.65, lineW * 0.72);
+        ctx.stroke(innerFacetPath);
+        break;
+      }
+
+      case 5:
+      default: {
+        // Archetype 5: Cosmic Filigree / Vesica Crescent Arcs & Eye Orbs
+        const outerR = baseRadius * (1.0 + state.smoothBass * 0.16 * reactivity);
+        const innerR = baseRadius * (0.62 + state.smoothMid * 0.12 * reactivity);
+        const midR = (outerR + innerR) * 0.5;
+        const orbR = Math.max(2, (outerR - innerR) * 0.24);
+        const stepAngle = (Math.PI * 2) / folds;
+
+        // Concentric outer & inner rings
+        ctx.beginPath();
+        ctx.arc(layerCx, layerCy, outerR, 0, Math.PI * 2);
+        strokeNeonPath(ctx, ringHue, 94, 68, lineW * 0.9, layerAlpha * 0.78, 2.8);
+
+        ctx.beginPath();
+        ctx.arc(layerCx, layerCy, innerR, 0, Math.PI * 2);
+        strokeNeonPath(ctx, prismHue, 94, 68, lineW * 0.85, layerAlpha * 0.74, 2.8);
+
+        // Interlocking crescent filigree arcs
+        ctx.beginPath();
+        for (let f = 0; f < folds; f++) {
+          const a0 = f * stepAngle + rotation;
+          const aMid = a0 + stepAngle * 0.5;
+          const a1 = a0 + stepAngle;
+          const band = sampleBand(state.smoothBands, (f / folds + bandShift) % 1) * reactivity;
+
+          const ox0 = layerCx + Math.cos(a0) * outerR;
+          const oy0 = layerCy + Math.sin(a0) * outerR;
+          const ixMid = layerCx + Math.cos(aMid) * (innerR * (0.94 - band * 0.12));
+          const iyMid = layerCy + Math.sin(aMid) * (innerR * (0.94 - band * 0.12));
+          const ox1 = layerCx + Math.cos(a1) * outerR;
+          const oy1 = layerCy + Math.sin(a1) * outerR;
+
+          ctx.moveTo(ox0, oy0);
+          ctx.quadraticCurveTo(ixMid, iyMid, ox1, oy1);
+
+          currAnchors.push({ x: ox0, y: oy0 });
+        }
+        strokeNeonPath(ctx, accentHue, 96, 72, lineW * 0.95, layerAlpha * 0.88, 3.0);
+
+        // Sacred eye orbs in mid-fold pockets
+        ctx.beginPath();
+        for (let f = 0; f < folds; f++) {
+          const aMid = (f + 0.5) * stepAngle + rotation;
+          const ex = layerCx + Math.cos(aMid) * midR;
+          const ey = layerCy + Math.sin(aMid) * midR;
+          ctx.moveTo(ex + orbR, ey);
+          ctx.arc(ex, ey, orbR, 0, Math.PI * 2);
+        }
+        ctx.fillStyle = hsla(prismHue, 95, 68, layerAlpha * 0.18);
+        ctx.fill();
+        strokeNeonPath(ctx, prismHue, 96, 74, lineW * 0.75, layerAlpha * 0.75, 2.5);
+        break;
+      }
+    }
+
+    // Helical depth energy filaments linking consecutive layers with identical symmetry
+    if (prevAnchors.length === currAnchors.length && currAnchors.length > 0) {
+      ctx.beginPath();
+      for (let i = 0; i < currAnchors.length; i++) {
+        const p0 = prevAnchors[i];
+        const p1 = currAnchors[i];
+        const mx = (p0.x + p1.x) * 0.5;
+        const my = (p0.y + p1.y) * 0.5;
+        const dx = p1.x - p0.x;
+        const dy = p1.y - p0.y;
+        const bend = 0.22 * twistDir;
+        const qx = mx - dy * bend;
+        const qy = my + dx * bend;
+        ctx.moveTo(p0.x, p0.y);
+        ctx.quadraticCurveTo(qx, qy, p1.x, p1.y);
+      }
+      ctx.strokeStyle = hsla(accentHue, 94, 68, depthAlpha * (0.16 + state.smoothMid * 0.22));
+      ctx.lineWidth = Math.max(0.65, lineW * 0.6);
+      ctx.stroke();
+    }
+
+    // Luminous vertex gems on near & mid layers
+    if (z < 0.75 && currAnchors.length > 0) {
+      const gemRadius = Math.max(1.2, (1 - z) * 2.6 + state.smoothHigh * 1.9 * reactivity);
+      ctx.beginPath();
+      for (const pt of currAnchors) {
+        ctx.moveTo(pt.x + gemRadius, pt.y);
+        ctx.arc(pt.x, pt.y, gemRadius, 0, Math.PI * 2);
+      }
+      ctx.fillStyle = hsla(prismHue, 98, 76, depthAlpha * (0.42 + state.smoothHigh * 0.45));
+      ctx.fill();
+    }
+
+    prevAnchors = currAnchors;
+  }
+
+  ctx.globalCompositeOperation = 'source-over';
   ctx.globalAlpha = 1;
 }
