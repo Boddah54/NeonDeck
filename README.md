@@ -11,7 +11,7 @@
 
 ## ✨ Recursos Principais
 
-- **Formatos Nativos**: Reprodução com streaming e *seek* precisos para **MP3, FLAC e WAV**, com leitura automática de metadados, capas de álbum e ficha técnica do sinal (taxa de amostragem, bitrate, canais e bit-depth).
+- **Formatos Nativos & Streaming Online**: Reprodução com streaming e *seek* precisos para **MP3, FLAC e WAV**, além de busca e reprodução direta do **YouTube** e **SoundCloud** (links ou busca integrada) com leitura automática de metadados, capas de álbum e ficha técnica do sinal.
 - **Equalizador Híbrido (10 Bandas ISO + Paramétrico)**:
   - Sliders de `31 Hz` a `16 kHz` + **curva de resposta interativa em tempo real** (arraste frequência/ganho, use o scroll para fator `Q` e alterne entre `Low Shelf`, `Peaking` e `High Shelf`).
   - **Preamp**, **Bypass A/B sem estalos**, **8 presets de fábrica** (incluindo *Synthwave Outrun*) e **presets customizados salvos**.
@@ -20,11 +20,12 @@
   - **Stereo Pan**, **Stereo Width (Mid/Side real)** e **VU Meters L/R** com *peak-hold* e indicador de `CLIP`.
   - **Reverb Synthwave** (Dry/Wet + Decay) e controle de **Velocidade (`0.5x–2.0x`)** com *Pitch Fixo* + modo instantâneo **Slowed + Reverb**.
   - **Crossfade configurável (`0–10 s`)** em motor Dual-Deck e seletor de dispositivo de saída.
-- **Visualizador Reativo 60 fps (4 Modos + Tela Imersiva)**:
+- **Visualizador Reativo 60 fps (5 Modos + Tela Imersiva)**:
   1. **Outrun Horizon** — grade 3D neon, sol retrô pulsando no grave e montanhas FFT.
   2. **Neon Spectrum** — 64 barras logarítmicas com *peak-hold* e reflexo no piso.
   3. **Cyber Oscilloscope** — osciloscópio estéreo L/R estilo CRT.
   4. **Orbital Ring** — espectro radial ao redor da capa do álbum.
+  5. **Mandala Tunnel** — túnel geométrico infinito de mandalas simétricas que gira e se distorce com a música.
 - **Experiência Desktop Windows**:
   - **Barra de progresso com Waveform real** (com cache local).
   - **Mini-Player flutuante** compacto (`332×76 px`) com cantos arredondados e sempre no topo.
@@ -63,6 +64,6 @@ npm run package
 | `↑` / `↓` | Volume |
 | `M` / `S` / `R` | Mute / Shuffle / Repeat |
 | `E` / `B` | Abrir Equalizador & DSP / Bypass A/B |
-| `1` – `4` / `F` | Trocar Visualizador / Tela Imersiva |
+| `1` – `5` / `F` | Trocar Visualizador / Tela Imersiva |
 | `Ctrl + M` | Alternar Mini-Player |
 | `Ctrl + O` | Importar arquivos |

@@ -1,7 +1,7 @@
 import type { DspState, EqBand, Track } from '../types/audio';
 import { DEFAULT_DSP_STATE, DEFAULT_EQ_BANDS, cloneBands } from './presets';
 import { createSynthwaveImpulse } from './reverbImpulse';
-import { buildMediaUrl } from './waveformDecoder';
+import { buildTrackMediaUrl } from './waveformDecoder';
 
 export interface MeterSnapshot {
   leftRms: number;
@@ -113,6 +113,16 @@ export class AudioEngine {
       track: null,
       crossfadeDispatched: false,
     };
+
+    audio.addEventListener('loadedmetadata', () => {
+      if (this.activeDeck !== id) return;
+      const dur = Number.isFinite(audio.duration) && audio.duration > 0
+        ? audio.duration
+        : (deck.track?.duration ?? 0);
+      if (dur > 0) {
+        this.callbacks.onTimeUpdate?.(audio.currentTime || 0, dur);
+      }
+    });
 
     audio.addEventListener('timeupdate', () => {
       if (this.activeDeck !== id) return;
@@ -377,7 +387,7 @@ export class AudioEngine {
     }
     deck.track = track;
     deck.crossfadeDispatched = false;
-    deck.audio.src = buildMediaUrl(track.filePath);
+    deck.audio.src = buildTrackMediaUrl(track);
     this.applyDeckPlaybackRate(deck);
 
     try {
@@ -408,7 +418,7 @@ export class AudioEngine {
 
     incoming.track = nextTrack;
     incoming.crossfadeDispatched = false;
-    incoming.audio.src = buildMediaUrl(nextTrack.filePath);
+    incoming.audio.src = buildTrackMediaUrl(nextTrack);
     this.applyDeckPlaybackRate(incoming);
 
     if (incoming.gain) {

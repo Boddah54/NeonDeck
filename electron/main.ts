@@ -10,10 +10,21 @@ import {
   Tray,
 } from 'electron';
 import path from 'node:path';
-import type { MediaCommand, PersistedAppState, TrayPlaybackState, WindowStateInfo } from '../src/types/audio';
+import type {
+  MediaCommand,
+  PersistedAppState,
+  StreamProvider,
+  TrayPlaybackState,
+  WindowStateInfo,
+} from '../src/types/audio';
 import { createAppIconPng } from './icon';
 import { scanAudioPaths } from './library';
 import { registerMediaProtocolHandler, registerMediaSchemePrivileges } from './protocol';
+import {
+  getStreamEngineStatus,
+  importStreamUrl,
+  searchStream,
+} from './streaming';
 import {
   getCachedWaveform,
   loadAppState,
@@ -351,6 +362,16 @@ function setupIpcHandlers(): void {
     currentTrayState = info;
     rebuildTrayMenu();
   });
+
+  ipcMain.handle('stream:status', async () => getStreamEngineStatus());
+  ipcMain.handle(
+    'stream:search',
+    async (_event, provider: StreamProvider, query: string) =>
+      searchStream(provider, query)
+  );
+  ipcMain.handle('stream:importUrl', async (_event, url: string) =>
+    importStreamUrl(url)
+  );
 }
 
 async function runSmokeTest(win: BrowserWindow): Promise<void> {
@@ -380,6 +401,9 @@ async function runSmokeTest(win: BrowserWindow): Promise<void> {
     return {
       hasApi: typeof window.neondeck === 'object' && window.neondeck !== null,
       hasGetPathForFile: typeof window.neondeck?.getPathForFile === 'function',
+      hasStreamApi:
+        typeof window.neondeck?.searchStream === 'function' &&
+        typeof window.neondeck?.importStreamUrl === 'function',
       rootChildren: root ? root.childElementCount : 0,
       titleText: document.title,
     };
@@ -397,6 +421,7 @@ async function runSmokeTest(win: BrowserWindow): Promise<void> {
     ok:
       check.hasApi &&
       check.hasGetPathForFile &&
+      check.hasStreamApi &&
       check.rootChildren > 0 &&
       miniOk &&
       restoredOk &&

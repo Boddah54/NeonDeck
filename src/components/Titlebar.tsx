@@ -1,6 +1,7 @@
 import React from 'react';
 import {
   AudioWaveform,
+  Globe,
   SlidersHorizontal,
   Tv,
   Keyboard,
@@ -13,8 +14,8 @@ import {
 } from 'lucide-react';
 
 interface TitlebarProps {
-  activeTab: 'stage' | 'studio';
-  onTabChange: (tab: 'stage' | 'studio') => void;
+  activeTab: 'stage' | 'stream' | 'studio';
+  onTabChange: (tab: 'stage' | 'stream' | 'studio') => void;
   crtScanlines: boolean;
   onToggleCrt: () => void;
   onOpenShortcuts: () => void;
@@ -55,6 +56,14 @@ export const Titlebar: React.FC<TitlebarProps> = React.memo(({
         >
           <AudioWaveform size={14} />
           Palco &amp; Biblioteca
+        </button>
+        <button
+          type="button"
+          className={`tab-pill ${activeTab === 'stream' ? 'active' : ''}`}
+          onClick={() => onTabChange('stream')}
+        >
+          <Globe size={14} />
+          YouTube &amp; SoundCloud
         </button>
         <button
           type="button"

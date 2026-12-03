@@ -4,6 +4,32 @@ export function buildMediaUrl(filePath: string): string {
   return `neondeck-media://local?path=${encodeURIComponent(filePath)}`;
 }
 
+export function buildTrackMediaUrl(track: Track): string {
+  if (track.source === 'youtube' || track.source === 'soundcloud') {
+    const target = track.sourceUrl || track.filePath;
+    return `neondeck-media://stream?url=${encodeURIComponent(target)}`;
+  }
+  return buildMediaUrl(track.filePath);
+}
+
+function generateDeterministicStreamWaveform(seedText: string, buckets: number): number[] {
+  let hash = 2166136261;
+  for (let i = 0; i < seedText.length; i++) {
+    hash ^= seedText.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  const peaks = new Array<number>(buckets);
+  for (let i = 0; i < buckets; i++) {
+    hash ^= hash << 13;
+    hash ^= hash >>> 17;
+    hash ^= hash << 5;
+    const rand = ((hash >>> 0) % 1000) / 1000;
+    const wave = 0.35 + 0.45 * Math.abs(Math.sin((i / buckets) * Math.PI * 5 + (hash & 7)));
+    peaks[i] = Number(Math.min(1, Math.max(0.14, wave * 0.72 + rand * 0.34)).toFixed(4));
+  }
+  return peaks;
+}
+
 export function formatFreqLabel(hz: number): string {
   if (hz >= 1000) {
     const khz = hz / 1000;
@@ -17,6 +43,10 @@ export async function decodeTrackWaveform(
   buckets = 180,
   signal?: AbortSignal
 ): Promise<number[]> {
+  if (track.source === 'youtube' || track.source === 'soundcloud') {
+    return generateDeterministicStreamWaveform(track.id || track.filePath, buckets);
+  }
+
   const cacheKey = `${track.filePath}::${track.mtimeMs}`;
 
   if (window.neondeck?.getWaveform) {

@@ -22,6 +22,9 @@ const EqualizerRack = lazy(() =>
 const DspRack = lazy(() =>
   import('./components/Equalizer/DspRack').then((m) => ({ default: m.DspRack }))
 );
+const StreamBrowser = lazy(() =>
+  import('./components/Stream/StreamBrowser').then((m) => ({ default: m.StreamBrowser }))
+);
 import type {
   DspState,
   EqBand,
@@ -42,7 +45,7 @@ const SHORTCUTS_INFO = [
   ['R', 'Alternar Repeat (Off / Tudo / Faixa)'],
   ['E', 'Alternar Palco ↔ Equalizador & DSP'],
   ['B', 'Alternar Bypass A/B do Equalizador'],
-  ['1 – 4', 'Trocar modo do Visualizador'],
+  ['1 – 5', 'Trocar modo do Visualizador'],
   ['F / Esc', 'Modo Imersivo (Tela cheia)'],
   ['Ctrl + M', 'Alternar Mini-Player flutuante'],
   ['Ctrl + O', 'Importar arquivos MP3 / FLAC / WAV'],
@@ -65,7 +68,7 @@ export default function App() {
   const [waveformPeaks, setWaveformPeaks] = useState<number[] | null>(null);
   const [waveformLoading, setWaveformLoading] = useState(false);
 
-  const [activeTab, setActiveTab] = useState<'stage' | 'studio'>('stage');
+  const [activeTab, setActiveTab] = useState<'stage' | 'stream' | 'studio'>('stage');
   const [visualizerMode, setVisualizerMode] = useState<VisualizerMode>('outrun');
   const [vizFullscreen, setVizFullscreen] = useState(false);
   const [crtScanlines, setCrtScanlines] = useState(false);
@@ -763,6 +766,33 @@ export default function App() {
                 onImportFolder={() => void handleImportFolder()}
               />
             </>
+          ) : activeTab === 'stream' ? (
+            <Suspense
+              fallback={
+                <div
+                  className="glass-panel"
+                  style={{
+                    flex: 1,
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    color: 'var(--neon-cyan)',
+                    fontSize: 13,
+                  }}
+                >
+                  Carregando YouTube &amp; SoundCloud...
+                </div>
+              }
+            >
+              <StreamBrowser
+                onPlayTrack={(track) => {
+                  showToast(`Conectando stream: "${track.title}"...`);
+                  void startTrack(track, false);
+                }}
+                onAddTracks={(incoming) => mergeImportedTracks(incoming)}
+                onNotify={showToast}
+              />
+            </Suspense>
           ) : (
             <Suspense
               fallback={

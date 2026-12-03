@@ -92,6 +92,9 @@ export function useKeyboardShortcuts(handlers: ShortcutHandlers): void {
         case 'Digit4':
           handlers.onSelectVisualizer('orbital');
           break;
+        case 'Digit5':
+          handlers.onSelectVisualizer('mandala');
+          break;
         case 'KeyF':
           handlers.onToggleFullscreen();
           break;

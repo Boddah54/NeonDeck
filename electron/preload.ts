@@ -3,6 +3,7 @@ import type {
   MediaCommand,
   NeondeckApi,
   PersistedAppState,
+  StreamProvider,
   TrayPlaybackState,
   WindowStateInfo,
 } from '../src/types/audio';
@@ -28,6 +29,11 @@ const api: NeondeckApi = {
 
   updateTrayState: (info: TrayPlaybackState) =>
     ipcRenderer.invoke('playback:updateTrayState', info),
+
+  searchStream: (provider: StreamProvider, query: string) =>
+    ipcRenderer.invoke('stream:search', provider, query),
+  importStreamUrl: (url: string) => ipcRenderer.invoke('stream:importUrl', url),
+  getStreamEngineStatus: () => ipcRenderer.invoke('stream:status'),
 
   onMediaCommand: (cb: (cmd: MediaCommand) => void) => {
     const handler = (_event: Electron.IpcRendererEvent, cmd: MediaCommand) => cb(cmd);

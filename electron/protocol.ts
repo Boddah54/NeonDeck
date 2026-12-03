@@ -3,6 +3,11 @@ import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { Readable } from 'node:stream';
+import {
+  createHlsFallbackStream,
+  detectStreamProvider,
+  resolveAudioStream,
+} from './streaming';
 
 export const MEDIA_SCHEME = 'neondeck-media';
 
@@ -60,6 +65,68 @@ export function registerMediaProtocolHandler(): void {
             'Content-Type': imgMime,
             'Cache-Control': 'public, max-age=31536000, immutable',
           },
+        });
+      }
+
+      if (url.hostname === 'stream') {
+        const sourceUrl = url.searchParams.get('url');
+        if (!sourceUrl || !detectStreamProvider(sourceUrl)) {
+          return new Response('Invalid stream URL', { status: 400 });
+        }
+
+        let resolved = await resolveAudioStream(sourceUrl);
+        if (resolved.isHls) {
+          const stream = await createHlsFallbackStream(sourceUrl, resolved.formatId);
+          return new Response(stream, {
+            status: 200,
+            headers: {
+              'Content-Type': resolved.mimeType,
+              'Cache-Control': 'no-cache',
+            },
+          });
+        }
+
+        const rangeHeader = request.headers.get('range');
+        const buildHeaders = (hdrs: Record<string, string>) => {
+          const next: Record<string, string> = { ...hdrs };
+          if (rangeHeader) {
+            next.Range = rangeHeader;
+          }
+          return next;
+        };
+
+        let upstream = await fetch(resolved.streamUrl, {
+          headers: buildHeaders(resolved.headers),
+          signal: request.signal,
+        });
+
+        if (upstream.status === 403 || upstream.status === 410) {
+          resolved = await resolveAudioStream(sourceUrl, true);
+          upstream = await fetch(resolved.streamUrl, {
+            headers: buildHeaders(resolved.headers),
+            signal: request.signal,
+          });
+        }
+
+        const outHeaders = new Headers();
+        outHeaders.set(
+          'Content-Type',
+          upstream.headers.get('content-type') || resolved.mimeType
+        );
+        const contentLength = upstream.headers.get('content-length');
+        if (contentLength) outHeaders.set('Content-Length', contentLength);
+        const contentRange = upstream.headers.get('content-range');
+        if (contentRange) outHeaders.set('Content-Range', contentRange);
+        outHeaders.set(
+          'Accept-Ranges',
+          upstream.headers.get('accept-ranges') || 'bytes'
+        );
+        outHeaders.set('Cache-Control', 'no-cache');
+
+        return new Response(upstream.body, {
+          status: upstream.status,
+          statusText: upstream.statusText,
+          headers: outHeaders,
         });
       }
 

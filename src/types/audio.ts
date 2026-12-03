@@ -1,4 +1,22 @@
-export type AudioFormat = 'MP3' | 'FLAC' | 'WAV';
+export type AudioFormat = 'MP3' | 'FLAC' | 'WAV' | 'YOUTUBE' | 'SOUNDCLOUD';
+
+export type StreamProvider = 'youtube' | 'soundcloud';
+
+export interface StreamSearchResult {
+  id: string;
+  source: StreamProvider;
+  sourceUrl: string;
+  title: string;
+  artist: string;
+  duration: number;
+  thumbnailUrl?: string;
+}
+
+export interface StreamEngineStatus {
+  ready: boolean;
+  binaryPath?: string;
+  error?: string;
+}
 
 export interface Track {
   id: string;
@@ -16,6 +34,8 @@ export interface Track {
   coverDataUrl?: string;
   mtimeMs: number;
   addedAt: number;
+  source?: 'local' | StreamProvider;
+  sourceUrl?: string;
 }
 
 export interface Playlist {
@@ -60,7 +80,7 @@ export interface DspState {
   outputDeviceId: string;
 }
 
-export type VisualizerMode = 'outrun' | 'spectrum' | 'oscilloscope' | 'orbital';
+export type VisualizerMode = 'outrun' | 'spectrum' | 'oscilloscope' | 'orbital' | 'mandala';
 
 export type RepeatMode = 'off' | 'all' | 'one';
 
@@ -110,6 +130,9 @@ export interface NeondeckApi {
   setMiniMode: (enabled: boolean) => Promise<boolean>;
   getWindowState: () => Promise<WindowStateInfo>;
   updateTrayState: (info: TrayPlaybackState) => Promise<void>;
+  searchStream: (provider: StreamProvider, query: string) => Promise<StreamSearchResult[]>;
+  importStreamUrl: (url: string) => Promise<Track[]>;
+  getStreamEngineStatus: () => Promise<StreamEngineStatus>;
   onMediaCommand: (cb: (cmd: MediaCommand) => void) => () => void;
   onWindowStateChange: (cb: (state: WindowStateInfo) => void) => () => void;
 }

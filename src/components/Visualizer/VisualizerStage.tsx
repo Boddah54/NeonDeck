@@ -4,6 +4,7 @@ import { audioEngine } from '../../audio/AudioEngine';
 import type { Track, VisualizerMode } from '../../types/audio';
 import {
   drawCyberOscilloscope,
+  drawMandalaTunnel,
   drawNeonSpectrum,
   drawOrbitalRing,
   drawOutrunHorizon,
@@ -23,6 +24,7 @@ const MODE_LABELS: Array<{ id: VisualizerMode; label: string }> = [
   { id: 'spectrum', label: 'Neon Spectrum' },
   { id: 'oscilloscope', label: 'Oscilloscope' },
   { id: 'orbital', label: 'Orbital Ring' },
+  { id: 'mandala', label: 'Mandala Tunnel' },
 ];
 
 export const VisualizerStage: React.FC<VisualizerStageProps> = React.memo(({
@@ -40,6 +42,7 @@ export const VisualizerStage: React.FC<VisualizerStageProps> = React.memo(({
   const isPlayingRef = useRef(isPlaying);
   const coverImgRef = useRef<HTMLImageElement | null>(null);
   const gridOffsetRef = useRef({ value: 0 });
+  const tunnelOffsetRef = useRef({ value: 0 });
   const peaksRef = useRef(new Float32Array(64));
   const sizeRef = useRef({ width: 1, height: 1 });
 
@@ -146,6 +149,9 @@ export const VisualizerStage: React.FC<VisualizerStageProps> = React.memo(({
           break;
         case 'orbital':
           drawOrbitalRing(frame);
+          break;
+        case 'mandala':
+          drawMandalaTunnel(frame, tunnelOffsetRef.current);
           break;
       }
 

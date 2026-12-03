@@ -358,3 +358,153 @@ export function drawOrbitalRing(frame: VisualizerFrame): void {
   ctx.stroke();
   ctx.shadowBlur = 0;
 }
+
+const MANDALA_PALETTE = ['#00f0ff', '#9d4edd', '#ff2a85', '#ffb703'];
+
+export function drawMandalaTunnel(
+  frame: VisualizerFrame,
+  tunnelOffsetRef: { value: number }
+): void {
+  const {
+    ctx,
+    width,
+    height,
+    timeSec,
+    freq,
+    timeDomain,
+    bassEnergy,
+    midEnergy,
+    highEnergy,
+    reactivity,
+    isPlaying,
+  } = frame;
+
+  // Motion-trail persistence void
+  ctx.fillStyle = 'rgba(6, 3, 16, 0.28)';
+  ctx.fillRect(0, 0, width, height);
+
+  const cx = width * 0.5;
+  const cy = height * 0.5;
+  const maxDim = Math.max(width, height);
+
+  // Advance infinite tunnel depth speed with bass energy
+  const speed = (isPlaying ? 0.48 + bassEnergy * 2.35 * reactivity : 0.16) * 0.016;
+  tunnelOffsetRef.value = (tunnelOffsetRef.value + speed) % 1;
+
+  // Dynamic geometric symmetry modulated by mid/high energy
+  const symmetryOptions = [6, 8, 10, 12];
+  const symIdx = Math.min(
+    symmetryOptions.length - 1,
+    Math.floor((midEnergy * 0.65 + highEnergy * 0.45) * reactivity * symmetryOptions.length)
+  );
+  const folds = symmetryOptions[Math.max(0, symIdx)];
+  const pointsPerRing = folds * 4;
+  const layerCount = 18;
+
+  // Subtle radial vortex glow at tunnel vanishing center
+  const coreRadius = Math.min(width, height) * (0.14 + bassEnergy * 0.16 * reactivity);
+  const coreGlow = ctx.createRadialGradient(cx, cy, 0, cx, cy, coreRadius * 2.2);
+  coreGlow.addColorStop(0, `rgba(0, 240, 255, ${0.32 + bassEnergy * 0.35})`);
+  coreGlow.addColorStop(0.45, `rgba(255, 42, 133, ${0.18 + midEnergy * 0.25})`);
+  coreGlow.addColorStop(1, 'rgba(6, 3, 16, 0)');
+  ctx.fillStyle = coreGlow;
+  ctx.fillRect(0, 0, width, height);
+
+  const prevRingPts: Array<{ x: number; y: number }> = [];
+
+  // Render layers back-to-front (deepest z -> closest z)
+  for (let l = layerCount - 1; l >= 0; l--) {
+    const rawZ = (l + (1 - tunnelOffsetRef.value)) / layerCount;
+    const z = Math.max(0.06, rawZ);
+    const baseRadius = maxDim * (0.048 / Math.pow(z, 1.32));
+    const depthFade = Math.min(1, (1 - z * 0.85) * 1.15);
+
+    const twistDir = l % 2 === 0 ? 1 : -1;
+    const rotation =
+      timeSec * 0.38 * twistDir + z * (1.8 + midEnergy * 1.9 * reactivity) * twistDir;
+
+    const color = MANDALA_PALETTE[(l + Math.floor(timeSec * 0.8)) % MANDALA_PALETTE.length];
+    const currentPts: Array<{ x: number; y: number }> = [];
+
+    // Outer distorted geometric mandala polygon
+    ctx.beginPath();
+    for (let p = 0; p <= pointsPerRing; p++) {
+      const idx = p % pointsPerRing;
+      const theta = (idx / pointsPerRing) * Math.PI * 2 + rotation;
+
+      // Mirror FFT across each mandala fold for crisp kaleidoscope symmetry
+      const foldPos = (idx % (pointsPerRing / folds)) / (pointsPerRing / folds);
+      const mirrored = foldPos <= 0.5 ? foldPos * 2 : (1 - foldPos) * 2;
+      const bin = Math.min(freq.length - 1, Math.floor(mirrored * 96 + (l % 4) * 12));
+      const fftAmp = (freq[bin] / 255) * reactivity;
+
+      const waveIdx = Math.floor(mirrored * (timeDomain.length * 0.25)) % timeDomain.length;
+      const waveOffset = ((timeDomain[waveIdx] - 128) / 128) * 0.26 * reactivity;
+
+      // Sharp geometric star/polygon lobe modulation
+      const petal = Math.cos(folds * (theta - rotation));
+      const r =
+        baseRadius *
+        (1 +
+          petal * (0.14 + bassEnergy * 0.28 * reactivity) +
+          fftAmp * 0.42 +
+          waveOffset);
+
+      const x = cx + Math.cos(theta) * r;
+      const y = cy + Math.sin(theta) * r;
+
+      if (p < pointsPerRing) {
+        currentPts.push({ x, y });
+      }
+      if (p === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    }
+    ctx.closePath();
+
+    ctx.strokeStyle = color;
+    ctx.globalAlpha = Math.max(0.08, depthFade * (0.55 + highEnergy * 0.45));
+    ctx.lineWidth = Math.max(0.8, (1 - z) * 2.6 + bassEnergy * 1.1);
+    ctx.stroke();
+
+    // Inner counter-rotated geometric sacred star wireframe on foreground/mid layers
+    if (l % 2 === 0 && z < 0.78) {
+      ctx.beginPath();
+      const innerSides = folds;
+      const innerStep = Math.max(2, Math.floor(innerSides / 2) - 1);
+      for (let s = 0; s <= innerSides; s++) {
+        const vIdx = (s * innerStep) % innerSides;
+        const angle = (vIdx / innerSides) * Math.PI * 2 - rotation * 0.85;
+        const bin = Math.min(freq.length - 1, s * 6 + 10);
+        const rInner = baseRadius * (0.58 + (freq[bin] / 255) * 0.24 * reactivity);
+        const ix = cx + Math.cos(angle) * rInner;
+        const iy = cy + Math.sin(angle) * rInner;
+        if (s === 0) ctx.moveTo(ix, iy);
+        else ctx.lineTo(ix, iy);
+      }
+      ctx.closePath();
+      ctx.strokeStyle = MANDALA_PALETTE[(l + 2) % MANDALA_PALETTE.length];
+      ctx.globalAlpha = Math.max(0.06, depthFade * 0.45);
+      ctx.lineWidth = Math.max(0.7, (1 - z) * 1.5);
+      ctx.stroke();
+    }
+
+    // Radial tunnel depth ribs linking symmetry vertices between consecutive layers
+    if (prevRingPts.length === currentPts.length && currentPts.length > 0) {
+      const stride = Math.max(1, Math.floor(pointsPerRing / folds));
+      ctx.beginPath();
+      for (let k = 0; k < currentPts.length; k += stride) {
+        ctx.moveTo(prevRingPts[k].x, prevRingPts[k].y);
+        ctx.lineTo(currentPts[k].x, currentPts[k].y);
+      }
+      ctx.strokeStyle = 'rgba(0, 240, 255, 0.35)';
+      ctx.globalAlpha = Math.max(0.05, depthFade * 0.32);
+      ctx.lineWidth = 0.9;
+      ctx.stroke();
+    }
+
+    prevRingPts.length = 0;
+    for (const pt of currentPts) prevRingPts.push(pt);
+  }
+
+  ctx.globalAlpha = 1;
+}
