@@ -25,6 +25,14 @@ interface StreamBrowserProps {
   onNotify: (message: string) => void;
 }
 
+function formatErrorMessage(err: unknown, fallback: string): string {
+  if (!(err instanceof Error)) return fallback;
+  const cleaned = err.message
+    .replace(/^Error invoking remote method '[^']+':\s*(?:Error:\s*)?/i, '')
+    .trim();
+  return cleaned || fallback;
+}
+
 function searchResultToTrack(res: StreamSearchResult): Track {
   return {
     id: res.id,
@@ -78,7 +86,28 @@ export const StreamBrowser: React.FC<StreamBrowserProps> = React.memo(({
   const handleSearch = async (e?: React.FormEvent) => {
     e?.preventDefault();
     const cleaned = query.trim();
-    if (!cleaned || searching) return;
+    if (!cleaned || searching || importingUrl) return;
+
+    // If user pasted a YouTube/SoundCloud URL in the search box, import/play it directly
+    if (/(youtube\.com|youtu\.be|youtube-nocookie\.com|soundcloud\.com)/i.test(cleaned)) {
+      setImportingUrl('play');
+      setErrorMsg(null);
+      try {
+        const imported = await window.neondeck.importStreamUrl(cleaned);
+        if (imported.length === 0) {
+          setErrorMsg('Não foi possível extrair faixas deste link.');
+          return;
+        }
+        onPlayTracks(imported);
+        setQuery('');
+      } catch (err) {
+        setErrorMsg(formatErrorMessage(err, 'Link inválido ou indisponível.'));
+      } finally {
+        setImportingUrl(null);
+      }
+      return;
+    }
+
     setSearching(true);
     setErrorMsg(null);
     try {
@@ -88,7 +117,7 @@ export const StreamBrowser: React.FC<StreamBrowserProps> = React.memo(({
         setErrorMsg('Nenhum resultado encontrado para essa busca.');
       }
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Falha na busca online.');
+      setErrorMsg(formatErrorMessage(err, 'Falha na busca online.'));
     } finally {
       setSearching(false);
     }
@@ -118,9 +147,7 @@ export const StreamBrowser: React.FC<StreamBrowserProps> = React.memo(({
       }
       setUrlInput('');
     } catch (err) {
-      setErrorMsg(
-        err instanceof Error ? err.message : 'Link inválido ou indisponível.'
-      );
+      setErrorMsg(formatErrorMessage(err, 'Link inválido ou indisponível.'));
     } finally {
       setImportingUrl(null);
     }

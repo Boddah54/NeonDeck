@@ -132,11 +132,38 @@ export async function getStreamEngineStatus(): Promise<StreamEngineStatus> {
   }
 }
 
+export function normalizeInputUrl(rawUrl: string): string {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return '';
+  const urlMatch = trimmed.match(/https?:\/\/\S+/i);
+  const candidate = urlMatch ? urlMatch[0] : trimmed.split(/\s+/)[0] || '';
+  if (!candidate) return '';
+  if (/^https?:\/\//i.test(candidate)) {
+    return candidate;
+  }
+  if (
+    /^(?:www\.|m\.|music\.)?(?:youtube\.com|youtu\.be|youtube-nocookie\.com|soundcloud\.com|on\.soundcloud\.com)(?:[/?#]|$)/i.test(
+      candidate
+    )
+  ) {
+    return `https://${candidate}`;
+  }
+  return candidate;
+}
+
 export function detectStreamProvider(rawUrl: string): StreamProvider | null {
   try {
-    const u = new URL(rawUrl.trim());
+    const normalized = normalizeInputUrl(rawUrl);
+    if (!normalized) return null;
+    const u = new URL(normalized);
     const host = u.hostname.toLowerCase();
-    if (host === 'youtube.com' || host.endsWith('.youtube.com') || host === 'youtu.be') {
+    if (
+      host === 'youtube.com' ||
+      host.endsWith('.youtube.com') ||
+      host === 'youtu.be' ||
+      host === 'youtube-nocookie.com' ||
+      host.endsWith('.youtube-nocookie.com')
+    ) {
       return 'youtube';
     }
     if (host === 'soundcloud.com' || host.endsWith('.soundcloud.com')) {
@@ -166,7 +193,7 @@ function parseDurationText(text?: string): number {
 
 function extractYouTubeVideoId(rawUrl: string): string | null {
   try {
-    const u = new URL(rawUrl.trim());
+    const u = new URL(normalizeInputUrl(rawUrl));
     const host = u.hostname.toLowerCase();
     if (host === 'youtu.be') {
       const seg = u.pathname.split('/').filter(Boolean)[0];
@@ -175,13 +202,42 @@ function extractYouTubeVideoId(rawUrl: string): string | null {
     const v = u.searchParams.get('v');
     if (v && /^[a-zA-Z0-9_-]{11}$/.test(v)) return v;
     const parts = u.pathname.split('/').filter(Boolean);
-    if ((parts[0] === 'shorts' || parts[0] === 'embed') && /^[a-zA-Z0-9_-]{11}$/.test(parts[1] || '')) {
+    if (
+      (parts[0] === 'shorts' || parts[0] === 'embed' || parts[0] === 'live') &&
+      /^[a-zA-Z0-9_-]{11}$/.test(parts[1] || '')
+    ) {
       return parts[1];
     }
     return null;
   } catch {
     return null;
   }
+}
+
+function extractYouTubePlaylistId(rawUrl: string): string | null {
+  try {
+    const u = new URL(normalizeInputUrl(rawUrl));
+    const list = u.searchParams.get('list')?.trim();
+    if (list && /^[a-zA-Z0-9_-]{2,}$/.test(list)) {
+      return list;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function isUnavailableEntry(title?: string, availability?: unknown): boolean {
+  if (availability === 'private') return true;
+  if (!title) return false;
+  const lower = title.trim().toLowerCase();
+  return (
+    lower === '[deleted video]' ||
+    lower === '[private video]' ||
+    lower === '[unavailable video]' ||
+    lower === 'deleted video' ||
+    lower === 'private video'
+  );
 }
 
 function extractBestThumbnail(entry: Record<string, unknown>): string | undefined {
@@ -205,12 +261,22 @@ function normalizeEntryUrl(
   provider: StreamProvider
 ): string | null {
   const webpage = typeof entry.webpage_url === 'string' ? entry.webpage_url : null;
-  if (webpage && webpage.startsWith('http')) return webpage;
-
   const url = typeof entry.url === 'string' ? entry.url : null;
+  const id = typeof entry.id === 'string' ? entry.id : null;
+
+  if (provider === 'youtube') {
+    const validId =
+      (id && /^[a-zA-Z0-9_-]{11}$/.test(id) ? id : null) ||
+      (url ? extractYouTubeVideoId(url) : null) ||
+      (webpage ? extractYouTubeVideoId(webpage) : null);
+    if (validId) {
+      return `https://www.youtube.com/watch?v=${validId}`;
+    }
+  }
+
+  if (webpage && webpage.startsWith('http')) return webpage;
   if (url && url.startsWith('http')) return url;
 
-  const id = typeof entry.id === 'string' ? entry.id : url;
   if (provider === 'youtube' && id) {
     return `https://www.youtube.com/watch?v=${id}`;
   }
@@ -227,14 +293,31 @@ function guessAudioMime(ext?: unknown, acodec?: unknown): string {
   return 'audio/mp4';
 }
 
-async function runYtDlpJson(args: string[]): Promise<Record<string, unknown>> {
+async function runYtDlpJson(
+  args: string[],
+  options?: { allowPartialStdout?: boolean }
+): Promise<Record<string, unknown>> {
   const bin = await ensureYtDlpBinary();
-  const { stdout } = await execFileAsync(bin, args, {
-    maxBuffer: 24 * 1024 * 1024,
-    windowsHide: true,
-    timeout: 45000,
-  });
-  return JSON.parse(stdout) as Record<string, unknown>;
+  try {
+    const { stdout } = await execFileAsync(bin, args, {
+      maxBuffer: 24 * 1024 * 1024,
+      windowsHide: true,
+      timeout: 45000,
+    });
+    return JSON.parse(stdout) as Record<string, unknown>;
+  } catch (err) {
+    if (options?.allowPartialStdout && err && typeof err === 'object' && 'stdout' in err) {
+      const partialStdout = String((err as { stdout?: unknown }).stdout || '').trim();
+      if (partialStdout.startsWith('{')) {
+        try {
+          return JSON.parse(partialStdout) as Record<string, unknown>;
+        } catch {
+          // Ignore invalid partial JSON and rethrow original error
+        }
+      }
+    }
+    throw err;
+  }
 }
 
 // ---------- Fast Native SoundCloud API v2 ----------
@@ -673,6 +756,386 @@ async function fastYoutubeResolve(sourceUrl: string): Promise<ResolvedAudioStrea
   };
 }
 
+class DefinitiveStreamError extends Error {}
+
+interface RawYtPlaylistEntry {
+  videoId: string;
+  title: string;
+  artist: string;
+  duration: number;
+  thumbnailUrl?: string;
+}
+
+function readRunsText(node: unknown): string {
+  if (!node || typeof node !== 'object') return '';
+  const obj = node as { simpleText?: unknown; content?: unknown; runs?: Array<{ text?: unknown }> };
+  if (typeof obj.content === 'string' && obj.content.trim()) return obj.content.trim();
+  if (typeof obj.simpleText === 'string' && obj.simpleText.trim()) return obj.simpleText.trim();
+  if (Array.isArray(obj.runs)) {
+    return obj.runs
+      .map((r) => (typeof r?.text === 'string' ? r.text : ''))
+      .join('')
+      .trim();
+  }
+  return '';
+}
+
+async function ytInnerTubePost(
+  endpoint: 'browse' | 'next',
+  body: Record<string, unknown>
+): Promise<Record<string, unknown>> {
+  const res = await fetch(`https://www.youtube.com/youtubei/v1/${endpoint}?prettyPrint=false`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'User-Agent': YT_WEB_UA,
+    },
+    body: JSON.stringify({
+      context: {
+        client: {
+          clientName: 'WEB',
+          clientVersion: '2.20250101.00.00',
+          hl: 'pt',
+          gl: 'BR',
+        },
+      },
+      ...body,
+    }),
+  });
+  if (!res.ok) {
+    throw new Error(`YouTube ${endpoint} HTTP ${res.status}`);
+  }
+  return (await res.json()) as Record<string, unknown>;
+}
+
+function extractPlaylistEntriesFromJson(root: Record<string, unknown>): {
+  entries: RawYtPlaylistEntry[];
+  continuation: string | null;
+} {
+  const entries: RawYtPlaylistEntry[] = [];
+  let continuation: string | null = null;
+
+  const walk = (node: unknown): void => {
+    if (!node || typeof node !== 'object') return;
+    if (Array.isArray(node)) {
+      for (const item of node) walk(item);
+      return;
+    }
+
+    const obj = node as Record<string, unknown>;
+
+    const lockup = obj.lockupViewModel as Record<string, unknown> | undefined;
+    if (
+      lockup &&
+      typeof lockup.contentId === 'string' &&
+      /^[a-zA-Z0-9_-]{11}$/.test(lockup.contentId)
+    ) {
+      const meta = (lockup.metadata as Record<string, unknown> | undefined)
+        ?.lockupMetadataViewModel as Record<string, unknown> | undefined;
+      const title = readRunsText(meta?.title) || 'Faixa YouTube';
+      const rows = (
+        (meta?.metadata as Record<string, unknown> | undefined)
+          ?.contentMetadataViewModel as Record<string, unknown> | undefined
+      )?.metadataRows as Array<Record<string, unknown>> | undefined;
+      const artist =
+        readRunsText(
+          (rows?.[0]?.metadataParts as Array<Record<string, unknown>> | undefined)?.[0]?.text
+        ) || 'YouTube';
+
+      const thumbVm = (lockup.contentImage as Record<string, unknown> | undefined)
+        ?.thumbnailViewModel as Record<string, unknown> | undefined;
+      let durText = '';
+      const overlays = (thumbVm?.overlays as Array<Record<string, unknown>>) || [];
+      for (const ov of overlays) {
+        const badges =
+          ((ov?.thumbnailBottomOverlayViewModel as Record<string, unknown> | undefined)
+            ?.badges as Array<Record<string, unknown>>) || [];
+        for (const b of badges) {
+          const text = (b?.thumbnailBadgeViewModel as { text?: unknown } | undefined)?.text;
+          if (typeof text === 'string' && text.trim()) {
+            durText = text.trim();
+          }
+        }
+      }
+
+      const sources =
+        ((thumbVm?.image as Record<string, unknown> | undefined)?.sources as Array<{
+          url?: unknown;
+        }>) || [];
+      const thumb =
+        typeof sources[sources.length - 1]?.url === 'string'
+          ? (sources[sources.length - 1].url as string)
+          : undefined;
+
+      entries.push({
+        videoId: lockup.contentId,
+        title,
+        artist,
+        duration: parseDurationText(durText),
+        thumbnailUrl: thumb,
+      });
+      return;
+    }
+
+    const pv = obj.playlistVideoRenderer as Record<string, unknown> | undefined;
+    if (pv && typeof pv.videoId === 'string' && /^[a-zA-Z0-9_-]{11}$/.test(pv.videoId)) {
+      const title = readRunsText(pv.title) || 'Faixa YouTube';
+      const artist =
+        readRunsText(pv.shortBylineText) || readRunsText(pv.longBylineText) || 'YouTube';
+      const durSecRaw = typeof pv.lengthSeconds === 'string' ? Number.parseInt(pv.lengthSeconds, 10) : 0;
+      const duration =
+        Number.isFinite(durSecRaw) && durSecRaw > 0
+          ? durSecRaw
+          : parseDurationText(readRunsText(pv.lengthText));
+      const thumbs =
+        ((pv.thumbnail as Record<string, unknown> | undefined)?.thumbnails as Array<{
+          url?: unknown;
+        }>) || [];
+      const thumb =
+        typeof thumbs[thumbs.length - 1]?.url === 'string'
+          ? (thumbs[thumbs.length - 1].url as string)
+          : undefined;
+
+      entries.push({
+        videoId: pv.videoId,
+        title,
+        artist,
+        duration,
+        thumbnailUrl: thumb,
+      });
+      return;
+    }
+
+    const panel = obj.playlistPanelVideoRenderer as Record<string, unknown> | undefined;
+    if (panel && typeof panel.videoId === 'string' && /^[a-zA-Z0-9_-]{11}$/.test(panel.videoId)) {
+      const title = readRunsText(panel.title) || 'Faixa YouTube';
+      const artist =
+        readRunsText(panel.shortBylineText) || readRunsText(panel.longBylineText) || 'YouTube';
+      const duration = parseDurationText(readRunsText(panel.lengthText));
+      const thumbs =
+        ((panel.thumbnail as Record<string, unknown> | undefined)?.thumbnails as Array<{
+          url?: unknown;
+        }>) || [];
+      const thumb =
+        typeof thumbs[thumbs.length - 1]?.url === 'string'
+          ? (thumbs[thumbs.length - 1].url as string)
+          : undefined;
+
+      entries.push({
+        videoId: panel.videoId,
+        title,
+        artist,
+        duration,
+        thumbnailUrl: thumb,
+      });
+      return;
+    }
+
+    if (!continuation) {
+      const cmd = obj.continuationCommand as { token?: unknown } | undefined;
+      if (typeof cmd?.token === 'string' && cmd.token.length > 0) {
+        continuation = cmd.token;
+      }
+    }
+
+    for (const v of Object.values(obj)) {
+      walk(v);
+    }
+  };
+
+  walk(root);
+  return { entries, continuation };
+}
+
+function extractPlaylistTitleFromJson(
+  root: Record<string, unknown>,
+  fallbackTitle: string
+): string {
+  const metaTitle = (
+    (root.metadata as Record<string, unknown> | undefined)?.playlistMetadataRenderer as
+      | { title?: unknown }
+      | undefined
+  )?.title;
+  if (typeof metaTitle === 'string' && metaTitle.trim()) return metaTitle.trim();
+
+  const header = root.header as Record<string, unknown> | undefined;
+  const pageTitle = (header?.pageHeaderRenderer as { pageTitle?: unknown } | undefined)?.pageTitle;
+  if (typeof pageTitle === 'string' && pageTitle.trim()) return pageTitle.trim();
+
+  const headerTitle = readRunsText(
+    (header?.playlistHeaderRenderer as Record<string, unknown> | undefined)?.title
+  );
+  if (headerTitle) return headerTitle;
+
+  let panelTitle = '';
+  const findPanelTitle = (node: unknown): void => {
+    if (panelTitle || !node || typeof node !== 'object') return;
+    if (Array.isArray(node)) {
+      for (const item of node) findPanelTitle(item);
+      return;
+    }
+    const obj = node as Record<string, unknown>;
+    const pr = obj.playlistPanelRenderer as Record<string, unknown> | undefined;
+    if (pr) {
+      const candidate =
+        (typeof pr.title === 'string' && pr.title.trim()) || readRunsText(pr.titleText);
+      if (candidate) {
+        panelTitle = candidate;
+        return;
+      }
+    }
+    for (const v of Object.values(obj)) findPanelTitle(v);
+  };
+  findPanelTitle(root);
+
+  return panelTitle || fallbackTitle;
+}
+
+function buildYouTubeTrack(
+  videoId: string,
+  title: string,
+  artist: string,
+  duration: number,
+  album: string,
+  thumbnailUrl?: string
+): Track {
+  const sourceUrl = `https://www.youtube.com/watch?v=${videoId}`;
+  return {
+    id: stableStreamTrackId(sourceUrl),
+    filePath: sourceUrl,
+    fileName: `${title}.youtube`,
+    format: 'YOUTUBE',
+    title,
+    artist,
+    album,
+    duration,
+    sampleRate: 48000,
+    bitrate: 160,
+    channels: 2,
+    coverDataUrl: thumbnailUrl || `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
+    mtimeMs: 0,
+    addedAt: Date.now(),
+    source: 'youtube',
+    sourceUrl,
+  };
+}
+
+async function fastYoutubeImportUrl(normalizedUrl: string): Promise<Track[]> {
+  const listId = extractYouTubePlaylistId(normalizedUrl);
+  const videoId = extractYouTubeVideoId(normalizedUrl);
+
+  if (listId) {
+    const isMix = /^RD(?!CLAK)/i.test(listId);
+    const effectiveVideoId =
+      videoId || (isMix && listId.length === 13 ? listId.slice(2) : null);
+
+    let collected: RawYtPlaylistEntry[] = [];
+    let playlistTitle = isMix ? 'YouTube Mix' : 'YouTube Playlist';
+
+    if (isMix) {
+      const nextJson = await ytInnerTubePost('next', {
+        playlistId: listId,
+        ...(effectiveVideoId ? { videoId: effectiveVideoId } : {}),
+      });
+      collected = extractPlaylistEntriesFromJson(nextJson).entries;
+      playlistTitle = extractPlaylistTitleFromJson(nextJson, 'YouTube Mix');
+    } else {
+      const firstJson = await ytInnerTubePost('browse', { browseId: `VL${listId}` });
+      const firstPage = extractPlaylistEntriesFromJson(firstJson);
+      collected = [...firstPage.entries];
+      playlistTitle = extractPlaylistTitleFromJson(firstJson, 'YouTube Playlist');
+
+      if (collected.length === 0) {
+        const alerts = Array.isArray(firstJson.alerts)
+          ? (firstJson.alerts as Array<Record<string, unknown>>)
+          : [];
+        const hasErrorAlert = alerts.some(
+          (a) => (a?.alertRenderer as { type?: unknown } | undefined)?.type === 'ERROR'
+        );
+        if (hasErrorAlert) {
+          throw new DefinitiveStreamError(
+            'Esta playlist é privada ou indisponível no YouTube. Altere a visibilidade para "Não listada" ou "Pública" para importar.'
+          );
+        }
+      }
+
+      let continuation = firstPage.continuation;
+      let pages = 1;
+      while (continuation && collected.length < 300 && pages < 4) {
+        const nextPageJson = await ytInnerTubePost('browse', { continuation });
+        const page = extractPlaylistEntriesFromJson(nextPageJson);
+        if (page.entries.length === 0) break;
+        collected.push(...page.entries);
+        continuation = page.continuation;
+        pages += 1;
+      }
+
+      if (collected.length === 0) {
+        const nextJson = await ytInnerTubePost('next', {
+          playlistId: listId,
+          ...(effectiveVideoId ? { videoId: effectiveVideoId } : {}),
+        });
+        collected = extractPlaylistEntriesFromJson(nextJson).entries;
+        playlistTitle = extractPlaylistTitleFromJson(nextJson, 'YouTube Playlist');
+      }
+    }
+
+    const seenIds = new Set<string>();
+    const tracks: Track[] = [];
+    for (const item of collected) {
+      if (seenIds.has(item.videoId)) continue;
+      if (isUnavailableEntry(item.title)) continue;
+      seenIds.add(item.videoId);
+      tracks.push(
+        buildYouTubeTrack(
+          item.videoId,
+          item.title,
+          item.artist,
+          item.duration,
+          playlistTitle,
+          item.thumbnailUrl
+        )
+      );
+    }
+
+    return tracks;
+  }
+
+  if (videoId) {
+    const nextJson = await ytInnerTubePost('next', { videoId });
+    const contents =
+      (((nextJson.contents as Record<string, unknown> | undefined)
+        ?.twoColumnWatchNextResults as Record<string, unknown> | undefined)
+        ?.results as Record<string, unknown> | undefined)
+        ?.results as Record<string, unknown> | undefined;
+    const rows = (contents?.contents as Array<Record<string, unknown>>) || [];
+    let title = '';
+    let artist = 'YouTube';
+    for (const row of rows) {
+      const primary = row.videoPrimaryInfoRenderer as Record<string, unknown> | undefined;
+      if (primary?.title) {
+        title = readRunsText(primary.title);
+      }
+      const secondary = row.videoSecondaryInfoRenderer as Record<string, unknown> | undefined;
+      const ownerTitle = (
+        (secondary?.owner as Record<string, unknown> | undefined)
+          ?.videoOwnerRenderer as Record<string, unknown> | undefined
+      )?.title;
+      const ownerText = readRunsText(ownerTitle);
+      if (ownerText) {
+        artist = ownerText;
+      }
+    }
+    if (title && !isUnavailableEntry(title)) {
+      return [
+        buildYouTubeTrack(videoId, title, artist, 0, 'YouTube Stream'),
+      ];
+    }
+  }
+
+  return [];
+}
+
 // ---------- Public API (Fast Native + Automatic yt-dlp Fallback) ----------
 
 export async function searchStream(
@@ -751,46 +1214,75 @@ export async function searchStream(
 }
 
 export async function importStreamUrl(rawUrl: string): Promise<Track[]> {
-  const provider = detectStreamProvider(rawUrl);
+  const normalizedUrl = normalizeInputUrl(rawUrl);
+  const provider = detectStreamProvider(normalizedUrl);
   if (!provider) {
     throw new Error('URL inválida. Informe um link do YouTube ou SoundCloud.');
   }
 
   if (provider === 'soundcloud') {
     try {
-      const fastTracks = await fastSoundCloudImportUrl(rawUrl);
+      const fastTracks = await fastSoundCloudImportUrl(normalizedUrl);
       if (fastTracks.length > 0) return fastTracks;
     } catch (err) {
       console.warn('Fast SoundCloud URL import failed, falling back to yt-dlp:', err);
     }
+  } else if (provider === 'youtube') {
+    try {
+      const fastTracks = await fastYoutubeImportUrl(normalizedUrl);
+      if (fastTracks.length > 0) return fastTracks;
+    } catch (err) {
+      if (err instanceof DefinitiveStreamError) {
+        throw err;
+      }
+      console.warn('Fast YouTube URL import failed, falling back to yt-dlp:', err);
+    }
   }
 
-  const data = await runYtDlpJson([
-    '--flat-playlist',
-    '--dump-single-json',
-    '--no-warnings',
-    '--quiet',
-    '--skip-download',
-    rawUrl.trim(),
-  ]);
+  const data = await runYtDlpJson(
+    [
+      '--ignore-errors',
+      '--yes-playlist',
+      '--playlist-end',
+      '200',
+      '--flat-playlist',
+      '--dump-single-json',
+      '--no-warnings',
+      '--quiet',
+      '--skip-download',
+      normalizedUrl,
+    ],
+    { allowPartialStdout: true }
+  );
 
   const rawEntries = Array.isArray(data.entries)
-    ? (data.entries as Array<Record<string, unknown>>)
+    ? (data.entries as Array<Record<string, unknown> | null | undefined>)
     : [data];
 
   const tracks: Track[] = [];
+  const seenUrls = new Set<string>();
+  const playlistAlbum =
+    typeof data.title === 'string' && Array.isArray(data.entries) && data.title.trim()
+      ? data.title.trim()
+      : null;
+
   for (const entry of rawEntries) {
-    const sourceUrl = normalizeEntryUrl(entry, provider) || rawUrl.trim();
-    const title =
-      (typeof entry.title === 'string' && entry.title.trim()) || 'Faixa Online';
+    if (!entry || typeof entry !== 'object') continue;
+    const rawTitle = typeof entry.title === 'string' ? entry.title.trim() : '';
+    if (isUnavailableEntry(rawTitle, entry.availability)) continue;
+
+    const sourceUrl = normalizeEntryUrl(entry, provider);
+    if (!sourceUrl || seenUrls.has(sourceUrl)) continue;
+    seenUrls.add(sourceUrl);
+
+    const title = rawTitle || 'Faixa Online';
     const artist =
       (typeof entry.artist === 'string' && entry.artist.trim()) ||
       (typeof entry.uploader === 'string' && entry.uploader.trim()) ||
       (typeof entry.channel === 'string' && entry.channel.trim()) ||
       (provider === 'youtube' ? 'YouTube' : 'SoundCloud');
     const album =
-      (typeof data.title === 'string' && Array.isArray(data.entries) && data.title.trim()) ||
-      (provider === 'youtube' ? 'YouTube Stream' : 'SoundCloud Stream');
+      playlistAlbum || (provider === 'youtube' ? 'YouTube Stream' : 'SoundCloud Stream');
     const duration =
       typeof entry.duration === 'number' && Number.isFinite(entry.duration)
         ? entry.duration
