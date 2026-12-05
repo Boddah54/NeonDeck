@@ -11,7 +11,7 @@
 
 ## ✨ Recursos Principais
 
-- **Formatos Nativos & Streaming Online**: Reprodução com streaming e *seek* precisos para **MP3, FLAC e WAV**, além de busca e reprodução rápida via APIs nativas do **YouTube** (InnerTube) e **SoundCloud** (API v2 com streaming HLS completo via `hls.js` e fallback `yt-dlp`), com leitura automática de metadados, capas de álbum e ficha técnica do sinal.
+- **Formatos Nativos & Streaming Online**: Reprodução com streaming e *seek* precisos para **MP3, FLAC e WAV**, além de busca rápida, reprodução e importação nativa de playlists e Mixes (`PL...`, `RD...`, YouTube Music) via APIs nativas do **YouTube** (InnerTube) e **SoundCloud** (API v2 com streaming HLS completo via `hls.js` e fallback `yt-dlp`), com leitura automática de metadados, capas de álbum e ficha técnica do sinal.
 - **Biblioteca Organizada por Fonte**: Seções separadas para **Músicas Baixadas**, **YouTube**, **SoundCloud**, **Histórico**, **Favoritas**, **Fila Atual** e **Playlists**. Ouvir músicas online grava automaticamente no **Histórico**, enquanto o botão **Salvar** guarda suas faixas escolhidas nas pastas **YouTube** / **SoundCloud** (com botões **Limpar YouTube**, **Limpar SoundCloud** e **Limpar Histórico** para remoção em massa; playlists importadas por link criam automaticamente uma playlist dedicada).
 - **Equalizador Híbrido (10 Bandas ISO + Paramétrico)**:
   - Sliders de `31 Hz` a `16 kHz` + **curva de resposta interativa em tempo real** (arraste frequência/ganho, use o scroll para fator `Q` e alterne entre `Low Shelf`, `Peaking` e `High Shelf`).
@@ -26,7 +26,7 @@
   2. **Neon Spectrum** — 64 barras logarítmicas com *peak-hold* e reflexo no piso.
   3. **Cyber Oscilloscope** — osciloscópio estéreo L/R estilo CRT.
   4. **Orbital Ring** — espectro radial ao redor da capa do álbum.
-  5. **Mandala Tunnel** — túnel psicodélico infinito com movimentos ultra-suaves independentes de FPS, brilho aditivo, dispersão cromática e **6 arquétipos de geometria sagrada** (Lótus Bézier, Poligrama Dual, Flor da Vida, Superfórmula/Espirógrafo, Rede Cristalina e Filigrana Cósmica).
+  5. **Mandala Tunnel** — motor **WebGL em tempo real (GLSL)** com fundo de universo estrelado, resposta dedicada a sub-graves e *kicks*, *tone-mapping* fílmico e **10 estilos psicodélicos** selecionáveis ou em modo **Auto** (*Lótus Fractal*, *Neon Abissal*, *Nebulosa Cósmica*, *Filigrana Sagrada*, *Mosaico Bioluminescente*, *Estrela Solar*, *Raios Cósmicos*, *Olho Místico*, *Fractal Espiral* e *Vitral Barroco*).
 - **Experiência Desktop Windows**:
   - **Barra de progresso com Waveform real** (com cache local).
   - **Mini-Player flutuante** compacto (`332×76 px`) com cantos arredondados e sempre no topo.

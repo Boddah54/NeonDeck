@@ -9,6 +9,7 @@ import {
   screen,
   Tray,
 } from 'electron';
+import fs from 'node:fs/promises';
 import path from 'node:path';
 import type {
   MediaCommand,
@@ -509,6 +510,139 @@ async function runSmokeTest(win: BrowserWindow): Promise<void> {
     })()`);
   }
 
+  let ytPlaylistCheck: Record<string, unknown> | undefined;
+  if (process.argv.includes('--test-yt-playlist')) {
+    ytPlaylistCheck = await win.webContents.executeJavaScript(`(async () => {
+      const engine = window.__neondeckEngine;
+      if (!engine) return { ok: false, error: 'Missing __neondeckEngine' };
+      const t0 = Date.now();
+      const plTracks = await window.neondeck.importStreamUrl('https://www.youtube.com/playlist?list=PLFgquLnL59alCl_2TQvOiD5Vgm1hCaGSI');
+      const plMs = Date.now() - t0;
+      const rdTracks = await window.neondeck.importStreamUrl('https://www.youtube.com/playlist?list=RDdQw4w9WgXcQ');
+      const ytmTracks = await window.neondeck.importStreamUrl('https://music.youtube.com/playlist?list=RDCLAK5uy_kmPRjHDECIcuVwnKsx2Ng7fyNgFKWNJFs');
+      const noProtoTracks = await window.neondeck.importStreamUrl('youtube.com/playlist?list=PL4fGSI1pDJn6puJdseH2Rt9sMvt9E2M4i');
+
+      let playedDuration = 0;
+      if (plTracks.length > 0) {
+        await engine.playTrack(plTracks[0], false);
+        const deckAudio = engine.getDebugDeckAudio();
+        if (deckAudio) {
+          await new Promise((resolve) => {
+            const start = Date.now();
+            const poll = () => {
+              if (Number.isFinite(deckAudio.duration) && deckAudio.duration > 30) {
+                resolve();
+                return;
+              }
+              if (Date.now() - start > 15000) {
+                resolve();
+                return;
+              }
+              setTimeout(poll, 200);
+            };
+            poll();
+          });
+          playedDuration = deckAudio.duration;
+          engine.stop();
+        }
+      }
+
+      return {
+        ok:
+          plTracks.length > 50 &&
+          rdTracks.length >= 10 &&
+          ytmTracks.length >= 20 &&
+          noProtoTracks.length >= 20 &&
+          Number.isFinite(playedDuration) &&
+          playedDuration > 30,
+        plCount: plTracks.length,
+        plMs,
+        plAlbum: plTracks[0]?.album,
+        rdCount: rdTracks.length,
+        ytmCount: ytmTracks.length,
+        noProtoCount: noProtoTracks.length,
+        playedDuration,
+      };
+    })()`);
+  }
+
+  let mandalaCheck: Record<string, unknown> | undefined;
+  if (process.argv.includes('--test-mandala')) {
+    if (!win.isVisible()) {
+      win.showInactive();
+      await new Promise((r) => setTimeout(r, 250));
+    }
+    const outDir =
+      process.env.NEONDECK_PREVIEW_DIR ||
+      path.join(app.getPath('temp'), 'neondeck-mandala-previews');
+    await fs.mkdir(outDir, { recursive: true });
+
+    const vizRect = await win.webContents.executeJavaScript(`(async () => {
+      const btn = Array.from(document.querySelectorAll('button.viz-pill')).find((b) =>
+        (b.textContent || '').includes('Mandala Tunnel')
+      );
+      if (!btn) return { ok: false, error: 'Mandala button not found' };
+      btn.click();
+      await new Promise((r) => setTimeout(r, 450));
+      const canvas = document.querySelector('[data-testid="mandala-gl-canvas"]');
+      const container = document.querySelector('.visualizer-container');
+      const rect = container?.getBoundingClientRect();
+      return {
+        ok: Boolean(canvas && rect && canvas.width > 200 && canvas.height > 100),
+        canvasW: canvas?.width || 0,
+        canvasH: canvas?.height || 0,
+        display: canvas ? getComputedStyle(canvas).display : 'none',
+        rect: rect
+          ? {
+              x: Math.max(0, Math.floor(rect.x)),
+              y: Math.max(0, Math.floor(rect.y)),
+              width: Math.max(1, Math.floor(rect.width)),
+              height: Math.max(1, Math.floor(rect.height)),
+            }
+          : null,
+      };
+    })()`);
+
+    const previews: string[] = [];
+    if (vizRect?.ok && vizRect.rect) {
+      const styles = [
+        'lotus',
+        'thermal',
+        'nebula',
+        'biocrystal',
+        'solar',
+        'sunburst',
+        'eye',
+        'julia',
+        'baroque',
+      ];
+      for (const styleName of styles) {
+        await win.webContents.executeJavaScript(`(async () => {
+          const sel = document.querySelector('select[aria-label="Estilo da Mandala"]');
+          if (sel) {
+            const setter = Object.getOwnPropertyDescriptor(window.HTMLSelectElement.prototype, 'value')?.set;
+            setter?.call(sel, ${JSON.stringify(styleName)});
+            sel.dispatchEvent(new Event('change', { bubbles: true }));
+          }
+          await new Promise((r) => setTimeout(r, 420));
+          await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+        })()`);
+        const img = await win.webContents.capturePage(vizRect.rect);
+        const filePath = path.join(outDir, `mandala-preview-${styleName}.png`);
+        await fs.writeFile(filePath, img.toPNG());
+        previews.push(filePath);
+      }
+    }
+
+    mandalaCheck = {
+      ok: Boolean(vizRect?.ok && previews.length === 9),
+      canvasW: vizRect?.canvasW ?? 0,
+      canvasH: vizRect?.canvasH ?? 0,
+      display: vizRect?.display,
+      previews,
+    };
+  }
+
   const report = {
     ok:
       check.hasApi &&
@@ -519,12 +653,16 @@ async function runSmokeTest(win: BrowserWindow): Promise<void> {
       restoredOk &&
       (soundcloudCheck ? Boolean(soundcloudCheck.ok) : true) &&
       (youtubeCheck ? Boolean(youtubeCheck.ok) : true) &&
+      (ytPlaylistCheck ? Boolean(ytPlaylistCheck.ok) : true) &&
+      (mandalaCheck ? Boolean(mandalaCheck.ok) : true) &&
       consoleErrors.length === 0,
     check,
     miniBounds,
     restoredBounds,
     soundcloudCheck,
     youtubeCheck,
+    ytPlaylistCheck,
+    mandalaCheck,
     consoleErrors,
   };
   console.log('SMOKE_TEST_REPORT=' + JSON.stringify(report));

@@ -365,6 +365,8 @@ export interface MandalaState {
   huePhase: number;
   morphPhase: number;
   smoothBass: number;
+  bassBaseline: number;
+  bassPunch: number;
   smoothMid: number;
   smoothHigh: number;
   smoothBands: Float32Array;
@@ -378,6 +380,8 @@ export function createMandalaState(): MandalaState {
     huePhase: 190,
     morphPhase: 0,
     smoothBass: 0,
+    bassBaseline: 0,
+    bassPunch: 0,
     smoothMid: 0,
     smoothHigh: 0,
     smoothBands: new Float32Array(32),
@@ -419,6 +423,31 @@ function emaStep(current: number, target: number, dt: number, attack: number, re
   return current + (target - current) * alpha;
 }
 
+function applyNeonStroke(
+  ctx: CanvasRenderingContext2D,
+  hue: number,
+  sat: number,
+  light: number,
+  lineWidth: number,
+  alpha: number,
+  glowScale: number,
+  path2d?: Path2D
+): void {
+  if (alpha <= 0.005) return;
+  ctx.lineJoin = 'round';
+  ctx.lineCap = 'round';
+
+  ctx.strokeStyle = hsla(hue, sat, Math.max(38, light - 10), alpha * 0.14);
+  ctx.lineWidth = lineWidth * glowScale;
+  if (path2d) ctx.stroke(path2d);
+  else ctx.stroke();
+
+  ctx.strokeStyle = hsla(hue, Math.min(100, sat + 4), Math.min(70, light + 2), alpha * 0.78);
+  ctx.lineWidth = lineWidth;
+  if (path2d) ctx.stroke(path2d);
+  else ctx.stroke();
+}
+
 function strokeNeonPath(
   ctx: CanvasRenderingContext2D,
   hue: number,
@@ -426,18 +455,35 @@ function strokeNeonPath(
   light: number,
   lineWidth: number,
   alpha: number,
-  glowScale = 3.2
+  glowScale = 2.1
 ): void {
-  if (alpha <= 0.005) return;
-  ctx.lineJoin = 'round';
-  ctx.lineCap = 'round';
-  ctx.strokeStyle = hsla(hue, sat, Math.max(42, light - 8), alpha * 0.28);
-  ctx.lineWidth = lineWidth * glowScale;
-  ctx.stroke();
+  applyNeonStroke(ctx, hue, sat, light, lineWidth, alpha, glowScale);
+}
 
-  ctx.strokeStyle = hsla(hue, Math.min(100, sat + 5), Math.min(88, light + 12), alpha * 0.92);
-  ctx.lineWidth = lineWidth;
-  ctx.stroke();
+function strokeNeonPath2D(
+  ctx: CanvasRenderingContext2D,
+  path: Path2D,
+  hue: number,
+  sat: number,
+  light: number,
+  lineWidth: number,
+  alpha: number,
+  glowScale = 2.1
+): void {
+  applyNeonStroke(ctx, hue, sat, light, lineWidth, alpha, glowScale, path);
+}
+
+function fillTranslucent(
+  ctx: CanvasRenderingContext2D,
+  fillStyle: string,
+  path2d?: Path2D
+): void {
+  const prevOp = ctx.globalCompositeOperation;
+  ctx.globalCompositeOperation = 'source-over';
+  ctx.fillStyle = fillStyle;
+  if (path2d) ctx.fill(path2d);
+  else ctx.fill();
+  ctx.globalCompositeOperation = prevOp;
 }
 
 function drawSeedOfLifeCore(
@@ -450,11 +496,14 @@ function drawSeedOfLifeCore(
   bass: number,
   high: number
 ): void {
-  const petalR = Math.max(8, radius * (0.48 + bass * 0.14));
+  const petalR = Math.max(8, radius * (0.48 + Math.min(0.14, bass * 0.11)));
+  const bassCap = Math.min(0.10, bass * 0.08);
+  const highCap = Math.min(0.10, high * 0.08);
+
   ctx.save();
   ctx.beginPath();
   ctx.arc(cx, cy, petalR, 0, Math.PI * 2);
-  strokeNeonPath(ctx, hue + 25, 95, 68, 1.3, 0.36 + bass * 0.28, 3.0);
+  strokeNeonPath(ctx, hue + 25, 95, 58, 1.2, 0.20 + bassCap, 2.0);
 
   for (let i = 0; i < 6; i++) {
     const a = (i / 6) * Math.PI * 2 + phase * 0.55;
@@ -462,12 +511,12 @@ function drawSeedOfLifeCore(
     const py = cy + Math.sin(a) * petalR;
     ctx.beginPath();
     ctx.arc(px, py, petalR, 0, Math.PI * 2);
-    strokeNeonPath(ctx, hue + i * 18, 92, 66, 1.05, 0.24 + high * 0.24, 2.8);
+    strokeNeonPath(ctx, hue + i * 18, 92, 56, 1.0, 0.14 + highCap, 1.9);
   }
 
   ctx.beginPath();
   ctx.arc(cx, cy, petalR * 2, 0, Math.PI * 2);
-  strokeNeonPath(ctx, hue + 95, 95, 72, 1.15, 0.28 + bass * 0.22, 3.2);
+  strokeNeonPath(ctx, hue + 95, 95, 60, 1.1, 0.16 + bassCap, 2.0);
   ctx.restore();
 }
 
@@ -476,30 +525,30 @@ interface AnchorPoint {
   y: number;
 }
 
-export function drawMandalaTunnel(
-  frame: VisualizerFrame,
-  state: MandalaState
-): void {
-  const {
-    ctx,
-    width,
-    height,
-    timeSec,
-    freq,
-    bassEnergy,
-    midEnergy,
-    highEnergy,
-    reactivity,
-    isPlaying,
-  } = frame;
+export function updateMandalaState(frame: VisualizerFrame, state: MandalaState): number {
+  const { timeSec, freq, bassEnergy, midEnergy, highEnergy, reactivity, isPlaying } = frame;
 
   // Frame-rate independent delta time clamped to prevent jumps after tab switches
   const rawDt = state.lastTimeSec > 0 ? timeSec - state.lastTimeSec : 0.016;
   const dt = Math.min(0.05, Math.max(0.001, rawDt));
   state.lastTimeSec = timeSec;
 
-  // Smooth audio envelopes (fast attack, silky release)
-  state.smoothBass = emaStep(state.smoothBass, bassEnergy, dt, 8.5, 3.2);
+  // Sub-bass / kick focus (bins 0..7) blended with overall bass for responsive punch
+  let subSum = 0;
+  const subCount = Math.min(8, freq.length);
+  for (let i = 0; i < subCount; i++) {
+    subSum += freq[i];
+  }
+  const subBass = subCount > 0 ? subSum / (subCount * 255) : bassEnergy;
+  const rawBass = Math.min(1, subBass * 0.65 + bassEnergy * 0.55);
+
+  // Fast-attack bass envelope + slow baseline for kick transient punch
+  state.smoothBass = emaStep(state.smoothBass, rawBass, dt, 16.0, 4.8);
+  state.bassBaseline = emaStep(state.bassBaseline, state.smoothBass, dt, 1.6, 1.6);
+  state.bassPunch = Math.max(
+    0,
+    Math.min(1.2, (state.smoothBass - state.bassBaseline * 0.72) * 2.4)
+  );
   state.smoothMid = emaStep(state.smoothMid, midEnergy, dt, 6.0, 2.5);
   state.smoothHigh = emaStep(state.smoothHigh, highEnergy, dt, 7.5, 3.0);
 
@@ -518,8 +567,9 @@ export function drawMandalaTunnel(
     state.smoothBands[i] = emaStep(state.smoothBands[i], target, dt, 7.0, 3.2);
   }
 
-  // Continuous phase integration (never reverses or snaps)
-  state.depth += dt * (isPlaying ? 0.62 + state.smoothBass * 1.35 * reactivity : 0.22);
+  // Continuous phase integration (strongly driven by sustained bass + kick punch)
+  const bassDrive = state.smoothBass * 0.9 + state.bassPunch * 0.85;
+  state.depth += dt * (isPlaying ? 0.55 + bassDrive * 1.65 * reactivity : 0.22);
   state.spinPhase += dt * (isPlaying ? 0.14 + state.smoothMid * 0.38 * reactivity : 0.07);
   state.huePhase =
     (state.huePhase +
@@ -527,21 +577,33 @@ export function drawMandalaTunnel(
     360;
   state.morphPhase += dt * (isPlaying ? 0.08 + state.smoothMid * 0.12 : 0.035);
 
+  return dt;
+}
+
+export function drawMandalaTunnel(
+  frame: VisualizerFrame,
+  state: MandalaState
+): void {
+  const { ctx, width, height, timeSec, reactivity } = frame;
+
+  updateMandalaState(frame, state);
+
   const minDim = Math.min(width, height);
   const maxDim = Math.max(width, height);
 
-  // Silky phosphor motion-trail background
+  // Adaptive motion-trail decay prevents trail pile-up when music gets intense
   ctx.globalCompositeOperation = 'source-over';
   ctx.globalAlpha = 1;
-  ctx.fillStyle = 'rgba(5, 2, 14, 0.20)';
+  const trailDecay = 0.28 + Math.min(0.14, (state.smoothBass + state.smoothHigh) * 0.09);
+  ctx.fillStyle = `rgba(5, 2, 14, ${trailDecay.toFixed(3)})`;
   ctx.fillRect(0, 0, width, height);
 
   // Subtle Lissajous vanishing point drift
   const baseCx = width * 0.5 + Math.sin(timeSec * 0.23) * minDim * 0.025;
   const baseCy = height * 0.5 + Math.cos(timeSec * 0.19) * minDim * 0.02;
 
-  // Iridescent 4-stop cosmic vortex nebula backdrop
-  const coreRadius = minDim * (0.18 + state.smoothBass * 0.14 * reactivity);
+  // Deep iridescent 4-stop cosmic vortex nebula backdrop (kept rich without white-out)
+  const coreRadius = minDim * (0.18 + Math.min(0.12, state.smoothBass * 0.10 * reactivity));
   const nebulaGrad = ctx.createRadialGradient(
     baseCx,
     baseCy,
@@ -550,35 +612,35 @@ export function drawMandalaTunnel(
     baseCy,
     maxDim * 0.72
   );
-  nebulaGrad.addColorStop(0, hsla(state.huePhase, 96, 62, 0.26 + state.smoothBass * 0.18));
-  nebulaGrad.addColorStop(0.28, hsla(state.huePhase + 55, 92, 54, 0.16 + state.smoothMid * 0.14));
-  nebulaGrad.addColorStop(0.62, hsla(state.huePhase + 135, 88, 42, 0.09 + state.smoothHigh * 0.08));
+  nebulaGrad.addColorStop(
+    0,
+    hsla(state.huePhase, 90, 44, 0.13 + Math.min(0.06, state.smoothBass * 0.06))
+  );
+  nebulaGrad.addColorStop(
+    0.3,
+    hsla(state.huePhase + 55, 88, 38, 0.09 + Math.min(0.05, state.smoothMid * 0.05))
+  );
+  nebulaGrad.addColorStop(
+    0.65,
+    hsla(state.huePhase + 135, 84, 30, 0.05 + Math.min(0.03, state.smoothHigh * 0.03))
+  );
   nebulaGrad.addColorStop(1, 'rgba(5, 2, 14, 0)');
   ctx.fillStyle = nebulaGrad;
   ctx.fillRect(0, 0, width, height);
 
-  // Additive psychedelic glow mode for all sacred geometry layers
-  ctx.globalCompositeOperation = 'lighter';
+  // Screen blending preserves vivid saturated colors without linear RGB white-out
+  ctx.globalCompositeOperation = 'screen';
 
-  drawSeedOfLifeCore(
-    ctx,
-    baseCx,
-    baseCy,
-    minDim * 0.075,
-    state.spinPhase,
-    state.huePhase,
-    state.smoothBass * reactivity,
-    state.smoothHigh * reactivity
-  );
-
-  const layerCount = 16;
+  const layerCount = 14;
   const headIndex = Math.floor(state.depth);
   let prevAnchors: AnchorPoint[] = [];
 
   for (let k = layerCount; k >= 1; k--) {
     const ringId = headIndex + k;
     const z = (ringId - state.depth) / layerCount; // continuous in (0, 1] per ringId
-    const depthAlpha = smoothstep(1.0, 0.76, z) * smoothstep(0.0, 0.13, z);
+    const farFade = Math.pow(smoothstep(1.0, 0.42, z), 1.45);
+    const nearFade = smoothstep(0.0, 0.14, z);
+    const depthAlpha = farFade * nearFade;
     if (depthAlpha < 0.01) {
       prevAnchors = [];
       continue;
@@ -601,8 +663,9 @@ export function drawMandalaTunnel(
     const accentHue = ringHue + 48 + Math.sin(state.morphPhase + ringId * 0.4) * 24;
     const prismHue = ringHue + 125;
 
-    const lineW = Math.max(0.75, (1 - z) * 2.2 + state.smoothBass * 0.85);
-    const layerAlpha = depthAlpha * (0.58 + state.smoothHigh * 0.36);
+    const lineW = Math.max(0.7, (1 - z) * 1.85 + Math.min(0.5, state.smoothBass * 0.45));
+    const layerAlpha =
+      depthAlpha * (0.38 + Math.min(0.18, state.smoothHigh * 0.12 + state.smoothBass * 0.07));
     const archetype = ((ringId % 6) + 6) % 6;
 
     const currAnchors: AnchorPoint[] = [];
@@ -641,18 +704,15 @@ export function drawMandalaTunnel(
           currAnchors.push({ x: xTip, y: yTip });
         }
 
-        ctx.fillStyle = hsla(ringHue, 90, 56, depthAlpha * (0.06 + state.smoothMid * 0.08));
-        ctx.fill(petalsPath);
+        fillTranslucent(
+          ctx,
+          hsla(ringHue, 88, 48, depthAlpha * (0.035 + Math.min(0.02, state.smoothMid * 0.02))),
+          petalsPath
+        );
+        strokeNeonPath2D(ctx, petalsPath, ringHue, 96, 62, lineW, layerAlpha, 2.1);
 
-        ctx.strokeStyle = hsla(ringHue, 95, 58, layerAlpha * 0.26);
-        ctx.lineWidth = lineW * 3.1;
-        ctx.stroke(petalsPath);
-        ctx.strokeStyle = hsla(ringHue, 98, 72, layerAlpha * 0.92);
-        ctx.lineWidth = lineW;
-        ctx.stroke(petalsPath);
-
-        ctx.strokeStyle = hsla(accentHue, 95, 74, layerAlpha * 0.5);
-        ctx.lineWidth = Math.max(0.6, lineW * 0.65);
+        ctx.strokeStyle = hsla(accentHue, 92, 64, layerAlpha * 0.42);
+        ctx.lineWidth = Math.max(0.6, lineW * 0.62);
         ctx.stroke(ribPath);
         break;
       }
@@ -679,9 +739,8 @@ export function drawMandalaTunnel(
           else ctx.lineTo(x, y);
         }
         ctx.closePath();
-        ctx.fillStyle = hsla(prismHue, 85, 52, depthAlpha * 0.055);
-        ctx.fill();
-        strokeNeonPath(ctx, prismHue, 92, 66, lineW * 0.9, layerAlpha * 0.72, 2.8);
+        fillTranslucent(ctx, hsla(prismHue, 84, 44, depthAlpha * 0.04));
+        strokeNeonPath(ctx, prismHue, 92, 58, lineW * 0.88, layerAlpha * 0.7, 2.0);
 
         // Star {folds / step}
         ctx.beginPath();
@@ -692,7 +751,7 @@ export function drawMandalaTunnel(
           else ctx.lineTo(pt.x, pt.y);
         }
         ctx.closePath();
-        strokeNeonPath(ctx, ringHue, 96, 68, lineW, layerAlpha * 0.9, 3.2);
+        strokeNeonPath(ctx, ringHue, 96, 60, lineW, layerAlpha * 0.88, 2.1);
 
         // Counter-rotated inner sacred star
         ctx.beginPath();
@@ -706,7 +765,7 @@ export function drawMandalaTunnel(
           else ctx.lineTo(ix, iy);
         }
         ctx.closePath();
-        strokeNeonPath(ctx, accentHue, 96, 70, lineW * 0.85, layerAlpha * 0.82, 2.9);
+        strokeNeonPath(ctx, accentHue, 96, 62, lineW * 0.85, layerAlpha * 0.78, 2.0);
         break;
       }
 
@@ -732,14 +791,13 @@ export function drawMandalaTunnel(
             y: layerCy + Math.sin(a) * (orbitR + rLocal * 0.85),
           });
         }
-        ctx.fillStyle = hsla(ringHue, 90, 56, depthAlpha * 0.045);
-        ctx.fill();
-        strokeNeonPath(ctx, ringHue, 94, 66, lineW * 0.88, layerAlpha * 0.82, 2.9);
+        fillTranslucent(ctx, hsla(ringHue, 88, 46, depthAlpha * 0.035));
+        strokeNeonPath(ctx, ringHue, 94, 58, lineW * 0.86, layerAlpha * 0.8, 2.0);
 
         // Outer binding halo circle
         ctx.beginPath();
         ctx.arc(layerCx, layerCy, orbitR + lensR * 0.92, 0, Math.PI * 2);
-        strokeNeonPath(ctx, accentHue, 96, 70, lineW * 0.95, layerAlpha * 0.72, 3.0);
+        strokeNeonPath(ctx, accentHue, 96, 62, lineW * 0.92, layerAlpha * 0.7, 2.0);
         break;
       }
 
@@ -778,13 +836,15 @@ export function drawMandalaTunnel(
 
         // Chromatic dispersion echo ring
         buildSuperCurve(1.035, 0.018);
-        strokeNeonPath(ctx, prismHue, 96, 64, lineW * 0.85, layerAlpha * 0.48, 2.8);
+        strokeNeonPath(ctx, prismHue, 96, 56, lineW * 0.82, layerAlpha * 0.45, 1.9);
 
         // Primary luminous curve
         buildSuperCurve(1.0, 0, currAnchors);
-        ctx.fillStyle = hsla(ringHue, 88, 52, depthAlpha * (0.06 + state.smoothBass * 0.06));
-        ctx.fill();
-        strokeNeonPath(ctx, ringHue, 96, 70, lineW * 1.05, layerAlpha * 0.94, 3.2);
+        fillTranslucent(
+          ctx,
+          hsla(ringHue, 88, 46, depthAlpha * (0.04 + Math.min(0.015, state.smoothBass * 0.02)))
+        );
+        strokeNeonPath(ctx, ringHue, 96, 62, lineW * 1.0, layerAlpha * 0.9, 2.1);
         break;
       }
 
@@ -826,17 +886,11 @@ export function drawMandalaTunnel(
           currAnchors.push({ x: xOuter, y: yOuter });
         }
 
-        ctx.fillStyle = hsla(ringHue, 90, 56, depthAlpha * 0.075);
-        ctx.fill(facetPath);
-        ctx.strokeStyle = hsla(ringHue, 96, 62, layerAlpha * 0.28);
-        ctx.lineWidth = lineW * 3.0;
-        ctx.stroke(facetPath);
-        ctx.strokeStyle = hsla(ringHue, 98, 72, layerAlpha * 0.92);
-        ctx.lineWidth = lineW;
-        ctx.stroke(facetPath);
+        fillTranslucent(ctx, hsla(ringHue, 88, 48, depthAlpha * 0.05), facetPath);
+        strokeNeonPath2D(ctx, facetPath, ringHue, 96, 62, lineW, layerAlpha, 2.1);
 
-        ctx.strokeStyle = hsla(accentHue, 95, 74, layerAlpha * 0.62);
-        ctx.lineWidth = Math.max(0.65, lineW * 0.72);
+        ctx.strokeStyle = hsla(accentHue, 92, 64, layerAlpha * 0.52);
+        ctx.lineWidth = Math.max(0.65, lineW * 0.7);
         ctx.stroke(innerFacetPath);
         break;
       }
@@ -853,11 +907,11 @@ export function drawMandalaTunnel(
         // Concentric outer & inner rings
         ctx.beginPath();
         ctx.arc(layerCx, layerCy, outerR, 0, Math.PI * 2);
-        strokeNeonPath(ctx, ringHue, 94, 68, lineW * 0.9, layerAlpha * 0.78, 2.8);
+        strokeNeonPath(ctx, ringHue, 94, 60, lineW * 0.88, layerAlpha * 0.75, 2.0);
 
         ctx.beginPath();
         ctx.arc(layerCx, layerCy, innerR, 0, Math.PI * 2);
-        strokeNeonPath(ctx, prismHue, 94, 68, lineW * 0.85, layerAlpha * 0.74, 2.8);
+        strokeNeonPath(ctx, prismHue, 94, 60, lineW * 0.84, layerAlpha * 0.72, 2.0);
 
         // Interlocking crescent filigree arcs
         ctx.beginPath();
@@ -879,7 +933,7 @@ export function drawMandalaTunnel(
 
           currAnchors.push({ x: ox0, y: oy0 });
         }
-        strokeNeonPath(ctx, accentHue, 96, 72, lineW * 0.95, layerAlpha * 0.88, 3.0);
+        strokeNeonPath(ctx, accentHue, 96, 62, lineW * 0.92, layerAlpha * 0.84, 2.1);
 
         // Sacred eye orbs in mid-fold pockets
         ctx.beginPath();
@@ -890,9 +944,8 @@ export function drawMandalaTunnel(
           ctx.moveTo(ex + orbR, ey);
           ctx.arc(ex, ey, orbR, 0, Math.PI * 2);
         }
-        ctx.fillStyle = hsla(prismHue, 95, 68, layerAlpha * 0.18);
-        ctx.fill();
-        strokeNeonPath(ctx, prismHue, 96, 74, lineW * 0.75, layerAlpha * 0.75, 2.5);
+        fillTranslucent(ctx, hsla(prismHue, 90, 50, depthAlpha * 0.055));
+        strokeNeonPath(ctx, prismHue, 96, 64, lineW * 0.74, layerAlpha * 0.72, 1.9);
         break;
       }
     }
@@ -913,25 +966,69 @@ export function drawMandalaTunnel(
         ctx.moveTo(p0.x, p0.y);
         ctx.quadraticCurveTo(qx, qy, p1.x, p1.y);
       }
-      ctx.strokeStyle = hsla(accentHue, 94, 68, depthAlpha * (0.16 + state.smoothMid * 0.22));
-      ctx.lineWidth = Math.max(0.65, lineW * 0.6);
+      ctx.strokeStyle = hsla(
+        accentHue,
+        92,
+        58,
+        depthAlpha * (0.11 + Math.min(0.12, state.smoothMid * 0.12))
+      );
+      ctx.lineWidth = Math.max(0.6, lineW * 0.55);
       ctx.stroke();
     }
 
     // Luminous vertex gems on near & mid layers
-    if (z < 0.75 && currAnchors.length > 0) {
-      const gemRadius = Math.max(1.2, (1 - z) * 2.6 + state.smoothHigh * 1.9 * reactivity);
+    if (z < 0.65 && currAnchors.length > 0) {
+      const gemRadius = Math.max(
+        1.1,
+        (1 - z) * 2.1 + Math.min(1.2, state.smoothHigh * 1.1 * reactivity)
+      );
       ctx.beginPath();
       for (const pt of currAnchors) {
         ctx.moveTo(pt.x + gemRadius, pt.y);
         ctx.arc(pt.x, pt.y, gemRadius, 0, Math.PI * 2);
       }
-      ctx.fillStyle = hsla(prismHue, 98, 76, depthAlpha * (0.42 + state.smoothHigh * 0.45));
+      ctx.fillStyle = hsla(
+        prismHue,
+        96,
+        66,
+        depthAlpha * (0.26 + Math.min(0.22, state.smoothHigh * 0.22))
+      );
       ctx.fill();
     }
 
     prevAnchors = currAnchors;
   }
+
+  // Abyssal center vignette keeps the vanishing core crisp instead of piling into white
+  ctx.globalCompositeOperation = 'source-over';
+  const abyssGrad = ctx.createRadialGradient(
+    baseCx,
+    baseCy,
+    0,
+    baseCx,
+    baseCy,
+    minDim * 0.17
+  );
+  abyssGrad.addColorStop(0, 'rgba(5, 2, 14, 0.68)');
+  abyssGrad.addColorStop(0.55, 'rgba(5, 2, 14, 0.26)');
+  abyssGrad.addColorStop(1, 'rgba(5, 2, 14, 0)');
+  ctx.fillStyle = abyssGrad;
+  ctx.beginPath();
+  ctx.arc(baseCx, baseCy, minDim * 0.17, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Crisp sacred Seed of Life focal center floating over the dark portal
+  ctx.globalCompositeOperation = 'screen';
+  drawSeedOfLifeCore(
+    ctx,
+    baseCx,
+    baseCy,
+    minDim * 0.072,
+    state.spinPhase,
+    state.huePhase,
+    state.smoothBass * reactivity,
+    state.smoothHigh * reactivity
+  );
 
   ctx.globalCompositeOperation = 'source-over';
   ctx.globalAlpha = 1;

@@ -9,7 +9,13 @@ import {
   drawNeonSpectrum,
   drawOrbitalRing,
   drawOutrunHorizon,
+  updateMandalaState,
 } from './renderers';
+import {
+  MANDALA_STYLE_OPTIONS,
+  MandalaWebGLRenderer,
+  type MandalaStyle,
+} from './mandalaShader';
 
 interface VisualizerStageProps {
   mode: VisualizerMode;
@@ -36,10 +42,16 @@ export const VisualizerStage: React.FC<VisualizerStageProps> = React.memo(({
   fullscreen,
   onToggleFullscreen,
 }) => {
+  const containerRef = useRef<HTMLElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const glCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const glRendererRef = useRef<MandalaWebGLRenderer | null>(null);
+  const [glAvailable, setGlAvailable] = useState(true);
+  const [mandalaStyle, setMandalaStyle] = useState<MandalaStyle>('auto');
   const [reactivity, setReactivity] = useState(1.15);
   const reactivityRef = useRef(reactivity);
   const modeRef = useRef(mode);
+  const mandalaStyleRef = useRef(mandalaStyle);
   const isPlayingRef = useRef(isPlaying);
   const coverImgRef = useRef<HTMLImageElement | null>(null);
   const gridOffsetRef = useRef({ value: 0 });
@@ -49,6 +61,7 @@ export const VisualizerStage: React.FC<VisualizerStageProps> = React.memo(({
 
   reactivityRef.current = reactivity;
   modeRef.current = mode;
+  mandalaStyleRef.current = mandalaStyle;
   isPlayingRef.current = isPlaying;
 
   useEffect(() => {
@@ -62,30 +75,46 @@ export const VisualizerStage: React.FC<VisualizerStageProps> = React.memo(({
   }, [currentTrack?.coverDataUrl]);
 
   useEffect(() => {
+    const container = containerRef.current;
     const canvas = canvasRef.current;
-    if (!canvas) return;
+    const glCanvas = glCanvasRef.current;
+    if (!container || !canvas) return;
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
+
+    if (glCanvas && !glRendererRef.current) {
+      try {
+        glRendererRef.current = new MandalaWebGLRenderer(glCanvas);
+        setGlAvailable(true);
+      } catch (err) {
+        console.warn('WebGL Mandala unavailable, falling back to 2D canvas:', err);
+        glRendererRef.current = null;
+        setGlAvailable(false);
+      }
+    }
 
     let rafId = 0;
     let lastRenderMs = 0;
 
     const resize = () => {
-      const rect = canvas.getBoundingClientRect();
+      const rect = container.getBoundingClientRect();
       const dpr = Math.min(2, window.devicePixelRatio || 1);
-      const targetW = Math.max(1, Math.floor(rect.width * dpr));
-      const targetH = Math.max(1, Math.floor(rect.height * dpr));
-      sizeRef.current.width = Math.max(1, rect.width);
-      sizeRef.current.height = Math.max(1, rect.height);
+      const cssW = Math.max(1, rect.width);
+      const cssH = Math.max(1, rect.height);
+      const targetW = Math.max(1, Math.floor(cssW * dpr));
+      const targetH = Math.max(1, Math.floor(cssH * dpr));
+      sizeRef.current.width = cssW;
+      sizeRef.current.height = cssH;
       if (canvas.width !== targetW || canvas.height !== targetH) {
         canvas.width = targetW;
         canvas.height = targetH;
       }
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      glRendererRef.current?.resize(cssW, cssH);
     };
 
     const observer = new ResizeObserver(resize);
-    observer.observe(canvas);
+    observer.observe(container);
     resize();
 
     const render = (nowMs: number) => {
@@ -153,7 +182,16 @@ export const VisualizerStage: React.FC<VisualizerStageProps> = React.memo(({
           drawOrbitalRing(frame);
           break;
         case 'mandala':
-          drawMandalaTunnel(frame, mandalaStateRef.current);
+          if (glRendererRef.current) {
+            updateMandalaState(frame, mandalaStateRef.current);
+            glRendererRef.current.render(
+              frame,
+              mandalaStateRef.current,
+              mandalaStyleRef.current
+            );
+          } else {
+            drawMandalaTunnel(frame, mandalaStateRef.current);
+          }
           break;
       }
 
@@ -178,12 +216,29 @@ export const VisualizerStage: React.FC<VisualizerStageProps> = React.memo(({
       document.removeEventListener('visibilitychange', onVisibility);
       if (rafId !== 0) cancelAnimationFrame(rafId);
       observer.disconnect();
+      glRendererRef.current?.dispose();
+      glRendererRef.current = null;
     };
   }, []);
 
+  const showGlCanvas = mode === 'mandala' && glAvailable;
+
   return (
-    <section className={`visualizer-container ${fullscreen ? 'fullscreen' : ''}`}>
-      <canvas ref={canvasRef} className="visualizer-canvas" />
+    <section
+      ref={containerRef}
+      className={`visualizer-container ${fullscreen ? 'fullscreen' : ''}`}
+    >
+      <canvas
+        ref={canvasRef}
+        className="visualizer-canvas"
+        style={{ display: showGlCanvas ? 'none' : 'block' }}
+      />
+      <canvas
+        ref={glCanvasRef}
+        className="visualizer-canvas"
+        data-testid="mandala-gl-canvas"
+        style={{ display: showGlCanvas ? 'block' : 'none' }}
+      />
 
       <div className="visualizer-hud">
         <div className="viz-mode-group">
@@ -201,6 +256,25 @@ export const VisualizerStage: React.FC<VisualizerStageProps> = React.memo(({
         </div>
 
         <div className="viz-controls-right">
+          {mode === 'mandala' && (
+            <select
+              className="synth-select"
+              value={mandalaStyle}
+              onChange={(e) => setMandalaStyle(e.target.value as MandalaStyle)}
+              aria-label="Estilo da Mandala"
+              style={{ padding: '3px 7px', fontSize: 11 }}
+              title="Escolher geometria da Mandala"
+            >
+              <option value="auto" style={{ background: '#120828' }}>
+                Auto (10 Estilos)
+              </option>
+              {MANDALA_STYLE_OPTIONS.filter((o) => o.id !== 'auto').map((opt) => (
+                <option key={opt.id} value={opt.id} style={{ background: '#120828' }}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+          )}
           <span>Reatividade</span>
           <input
             type="range"
